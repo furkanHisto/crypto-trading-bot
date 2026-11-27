@@ -1,0 +1,35 @@
+// Mwhalekiller support/resistance band
+// These are 2 combined indicators i tested to be the best out there.
+// we use the 34ema and 21sma.
+// V2 added allerts
+
+indicator(title='MWhalekiller support/resistance band V2', shorttitle='MWhalekiller V2', overlay=true)
+
+len1 = input.int(34, minval=1, title='EMA')
+len2 = input.int(21, minval=1, title='SMA')
+len3 = input.int(200, minval=1, title='EMA')
+
+src1 = input(close, title='EMA 1 Source')
+src2 = input(close, title='SMA 2 Source')
+src3 = input(close, title='EMA 200 Source')
+
+ema1 = ta.ema(src1, len1)
+sma1 = ta.sma(src2, len2)
+ema2 = ta.ema(src3, len3)
+
+
+// Colours
+emaCol = color.new(#E1C700, 40)
+smaCol = color.new(#E10013, 40)
+ema2Col = color.new(#0f00e199, 40)
+emaFill = color.new(#E1C700, 70)
+smaFill = color.new(#E10013, 70)
+
+diFill = sma1 > ema1 ? smaFill : ema1 > sma1 ? emaFill : na // Conditional colouring for fill
+
+// EMA Plots
+p1 = plot(ema1, color=emaCol, linewidth=1, title='EMA')
+p2 = plot(sma1, color=smaCol, linewidth=1, title='SMA')
+p3 = plot(ema2, color=ema2Col, linewidth=1, title='EMA200')
+
+fill(p1, p2, color=diFill, title='Band Fill')

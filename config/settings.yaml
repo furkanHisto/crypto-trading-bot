@@ -1,0 +1,37 @@
+# Crypto Trading Bot — Phase 1 Configuration
+# Exchange-agnostic USDT Perpetual Futures market data configuration.
+# Change `exchange_id` (e.g., okx, bybit, krakenfutures, hyperliquid, binanceusdm)
+# without modifying any Python code.
+
+exchange_id: okx
+
+symbols:
+  - BTC/USDT:USDT
+  - ETH/USDT:USDT
+  - SOL/USDT:USDT
+
+timeframes:
+  - 5m
+  - 15m
+  - 1h
+  - 4h
+  - 1d
+  - 1w
+
+# Minimum number of closed candles requested per timeframe for EMA-200 warmup.
+# On higher timeframes (e.g. 1w) where exchange listing history is shorter than
+# warmup_bars, pagination stops cleanly at the oldest available closed candle.
+warmup_bars: 1000
+
+# Local Parquet root directory (ignored by git).
+data_dir: data/parquet
+
+exchange_options:
+  default_type: swap
+  enable_rate_limit: true
+  request_timeout_ms: 30000
+  max_retries: 5
+  retry_backoff_seconds: 1.5
+  ohlcv_batch_limit: 100
+  funding_batch_limit: 100
+  funding_max_records: 1000
