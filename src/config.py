@@ -47,7 +47,7 @@ class ExchangeOptions(BaseModel):
     retry_backoff_seconds: float = Field(default=1.5, gt=0.0)
     ohlcv_batch_limit: int = Field(default=100, ge=10, le=1_500)
     funding_batch_limit: int = Field(default=100, ge=10, le=1_000)
-    funding_max_records: int = Field(default=1_000, ge=1)
+    funding_max_records: int = Field(default=3_500, ge=1)
 
 
 class StrategyConfig(BaseModel):
@@ -164,6 +164,31 @@ class RiskConfig(BaseModel):
         return self
 
 
+class BacktestConfig(BaseModel):
+    """Phase 3 deterministic event-driven backtester configuration."""
+
+    initial_equity_usd: float = Field(default=10_000.0, gt=0.0)
+    taker_fee_pct: float = Field(default=0.0005, ge=0.0, le=0.05)
+    maker_fee_pct: float = Field(default=0.0002, ge=0.0, le=0.05)
+    slippage_pct: float = Field(default=0.0002, ge=0.0, le=0.05)
+    tp1_partial_pct: float = Field(default=0.50, gt=0.0, lt=1.0)
+    breakeven_fee_buffer_pct: float = Field(default=0.0012, ge=0.0, le=0.05)
+    runner_band_invalidation_exit: bool = True
+    max_concurrent_positions_per_symbol_tf: int = Field(default=1, ge=1)
+    oos_split_ratio: float = Field(default=0.30, gt=0.0, lt=1.0)
+    limit_order_ttl_bars: int = Field(default=2, ge=1, le=20)
+
+
+DEFAULT_HISTORY_TARGET_BARS: dict[str, int] = {
+    "5m": 17_280,
+    "15m": 17_280,
+    "1h": 8_760,
+    "4h": 4_380,
+    "1d": 1_095,
+    "1w": 2_000,
+}
+
+
 class Settings(BaseModel):
     """Top-level application settings loaded from config/settings.yaml."""
 
@@ -171,10 +196,33 @@ class Settings(BaseModel):
     symbols: list[str] = Field(..., min_length=1)
     timeframes: list[str] = Field(..., min_length=1)
     warmup_bars: int = Field(default=1_000, ge=200)
+    history_target_bars: dict[str, int] = Field(
+        default_factory=lambda: dict(DEFAULT_HISTORY_TARGET_BARS)
+    )
     data_dir: Path = Field(default=Path("data/parquet"))
     exchange_options: ExchangeOptions = Field(default_factory=ExchangeOptions)
     strategy: StrategyConfig = Field(default_factory=StrategyConfig)
     risk: RiskConfig = Field(default_factory=RiskConfig)
+    backtest: BacktestConfig = Field(default_factory=BacktestConfig)
+
+    @field_validator("history_target_bars")
+    @classmethod
+    def _validate_history_target_bars(cls, values: dict[str, int]) -> dict[str, int]:
+        cleaned: dict[str, int] = {}
+        for tf, target in values.items():
+            norm = str(tf).strip().lower()
+            timeframe_to_timedelta(norm)
+            if int(target) < 1:
+                raise ValueError(f"history_target_bars[{norm}] must be >= 1.")
+            cleaned[norm] = int(target)
+        return cleaned
+
+    def target_bars_for_timeframe(self, timeframe: str, extended: bool = False) -> int:
+        """Return target closed bar count for a timeframe (warmup vs. extended profile)."""
+        if not extended:
+            return self.warmup_bars
+        norm = timeframe.strip().lower()
+        return self.history_target_bars.get(norm, self.warmup_bars)
 
     @field_validator("exchange_id")
     @classmethod

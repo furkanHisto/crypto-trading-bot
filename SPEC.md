@@ -1,8 +1,8 @@
 # Project Specification: AI-Powered Crypto Futures Signal & Analysis Bot
 
-**Version:** 0.2 (Phase 1 Complete — Phase 2 Strategy Finalized)
+**Version:** 0.3 (Phases 1–2 Complete — Phase 3 Backtesting Finalized)
 
-**Status:** Active Development — **Current Phase: Phase 2 (Strategy Engine, Causal Structure & MTF Alignment)**
+**Status:** Active Development — **Current Phase: Phase 3 (Backtesting & Statistical Validation)**
 
 **Execution Mode:** Analysis, Backtesting & Paper Trading Only (**NO LIVE EXECUTION IN V1**)
 
@@ -368,6 +368,33 @@ Telegram dispatches only on state transitions and scheduled performance summarie
 
 * **Mandatory Metrics:** Total Return, Win Rate, Profit Factor, Expectancy, Max Drawdown, Average Win/Loss, Sharpe Ratio, Sortino Ratio, Trade Count, and breakdown by asset, timeframe, and setup type.
 
+### 9.1 Phase 3 Deterministic Backtest Invariants
+
+1. **Zero Look-Ahead Entry (A/B Variants):**
+   * **Variant A (`closed_candle` baseline):** A `CONFIRMED` signal on closed bar `i` enters strictly at `open[i + 1]` with `taker_fee_pct` (`0.05%`) and adverse `slippage_pct` (`0.02%`). Never fill on signal bar `i`. Skip cleanly if `open[i + 1]` already gapped past `sl_price` (`SKIPPED_GAP_PAST_SL`) or `tp1_price` (`SKIPPED_GAP_PAST_TP1`).
+   * **Variant B (`causal_limit` A/B test):** After a `CONFIRMED` signal on bar `i`, place a passive Post-Only limit order from bar `i + 1` up to `limit_order_ttl_bars` (`2` bars) at the exact already-known band edge of bar `i` (`band_upper[i]` for `LONG`, `band_lower[i]` for `SHORT`), with `maker_fee_pct` (`0.02%`) and `0.0` slippage. If `open[i + 1]` gaps past `limit_price` (`open < limit` for `LONG`, `open > limit` for `SHORT`), reject as `EXPIRED_POST_ONLY`. Unfilled orders after TTL expire (`EXPIRED_TTL`). On fill, causally recalculate position size from current equity and `limit_price` while enforcing `max_leverage`.
+2. **Pessimistic Intrabar Fill Ordering:**
+   * Before `TP1`: only hard `SL` is active (no premature band-invalidation exit before `TP1`). If both `SL` and `TP1` fall inside `[low, high]` of the same bar, **`SL` always fills first**.
+   * On a Variant B fill bar `j`: if both `limit_price` and `SL` lie inside `[low[j], high[j]]`, **`SL` triggers immediately** on bar `j`. Without tick data, `TP1` and `TP2` are **never** filled on the same bar `j` as the limit entry (evaluated starting from `j + 1`).
+3. **Exact Cost & PnL Accounting Identity (Zero Slippage Double-Counting):**
+   * `gross_pnl_usd` is computed strictly from un-slipped `raw_entry_price` and `raw_exit_price`.
+   * `slippage_usd >= 0` is total entry + exit adverse slippage in USD; `fees_usd >= 0` is total entry + exit venue fees in USD; `funding_pnl_usd` is signed (`+` received, `-` paid).
+   * Every closed trade must satisfy to float precision (`1e-9`):
+     $$\text{net\_pnl\_usd} = \text{gross\_pnl\_usd} - \text{slippage\_usd} - \text{fees\_usd} + \text{funding\_pnl\_usd}$$
+4. **TP1 Partial Scale-Out, Breakeven Stop & Runner Exit:**
+   * When `TP1` triggers on bar `k` (without `SL`), close `tp1_partial_pct` (`50%`) at `tp1_price` (`maker_fee_pct`, `0.0` slippage).
+   * Strictly starting on bar **`k + 1`** (preventing same-bar chaining or phantom BE stop-outs without tick data), evaluate the remaining `50%` runner in strict order:
+     1. **`BE_STOP` (checked first, pessimistic):** `entry_fill * (1 + breakeven_fee_buffer_pct)` for `LONG` / `entry_fill * (1 - breakeven_fee_buffer_pct)` for `SHORT` (stop-market: `taker_fee_pct` + adverse `slippage_pct`, gap-aware `min(open, be)` / `max(open, be)`).
+     2. **`TP2`:** passive limit at `tp2_price` (`maker_fee_pct`, `0.0` slippage).
+     3. **`BAND_INVALIDATION` (when `runner_band_invalidation_exit == True`):** closed bar `m >= k + 1` with `close[m] < band_lower[m]` (`LONG`) or `close[m] > band_upper[m]` (`SHORT`), exited at `close[m]` (`taker_fee_pct` + adverse `slippage_pct`).
+5. **8-Hour Perpetual Funding Accrual & Honesty Rule:**
+   * Apply every 8h funding record with timestamp strictly in `(entry_time_utc, exit_time_utc]`, using `100%` entry notional while `t_f <= tp1_time_utc` (or if `TP1` was never hit) and `50%` notional for `t_f > tp1_time_utc`. `LONG` pays positive rates (`-notional * rate`); `SHORT` receives positive rates (`+notional * rate`).
+   * **Never fabricate or extrapolate** funding rates outside the exchange's public retention window; charge `0.0` for unavailable 8h timestamps and report `funding_coverage_pct`, `matched_funding_events`, and `missing_funding_events` explicitly.
+6. **Strict Chronological IS/OOS Split & Portfolio Reporting:**
+   * Chronological `70%` In-Sample / `30%` Out-of-Sample splits (`oos_split_ratio = 0.30`, **NEVER** shuffled) are computed and evaluated **strictly per timeframe** (each rebased from `initial_equity_usd = $10,000`), because `5m`/`15m`/`1h`/`4h` span different historical windows.
+   * **Never mix per-TF IS/OOS labels from different calendar cutoffs** into one combined portfolio IS/OOS table. The combined multi-stream portfolio reports full compounding equity, `max_concurrent_open_positions`, and `max_open_risk_pct` (peak simultaneously open `initial_risk_usd / equity`).
+   * Annualized `sharpe_ratio` (and `sortino_ratio`) are computed over **all calendar days** in the backtest window, padding flat days with `0.0` daily return before scaling by $\sqrt{365}$.
+
 ## 10. Phased Development Roadmap & Verification Gates
 
 Work strictly one phase at a time. Never advance until the current phase's exit gate is verified.
@@ -398,13 +425,13 @@ Work strictly one phase at a time. Never advance until the current phase's exit 
 
   * Numeric parity against an exported TradingView CSV (same exchange & perp contract) shows relative error `< 0.01%` (`< 1e-4`) on `ema_34`, `sma_21`, and `ema_200` after warmup.
 
-### PHASE 2 — Strategy, Causal Structure & MTF Engine *(CURRENT PHASE)*
+### PHASE 2 — Strategy, Causal Structure & MTF Engine *(COMPLETED — commit 4816d99)*
 
 * Implement causal swings, S/R zones, volatility/chop diagnostics, close-time MTF alignment & confluence scoring, deterministic risk calculator, and Setups A/B/C state machine with all 5 hard vetos.
 
 * **Exit Gate:** Zero look-ahead unit tests pass; visual spot-check on 20+ Plotly charts matches manual chart analysis.
 
-### PHASE 3 — Backtesting & Statistical Validation
+### PHASE 3 — Backtesting & Statistical Validation *(CURRENT PHASE)*
 
 * Build causal backtester with fees, slippage, funding, pessimistic intrabar resolution, and walk-forward reports.
 

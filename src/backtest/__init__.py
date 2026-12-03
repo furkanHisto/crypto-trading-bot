@@ -1,0 +1,71 @@
+"""Phase 3 deterministic event-driven backtester package."""
+
+from src.backtest.metrics import (
+    compute_all_breakdowns,
+    compute_breakdown,
+    compute_chronological_split_time,
+    compute_daily_returns_all_calendar_days,
+    compute_metrics,
+    compute_metrics_from_simulation,
+    confluence_score_bucket,
+    evaluate_timeframe_is_oos,
+)
+from src.backtest.report import (
+    export_summary_json,
+    export_trades_csv,
+    format_ab_comparison_table,
+    format_breakdown_table,
+    format_metrics_table,
+    generate_html_report,
+)
+from src.backtest.schemas import (
+    BacktestMetrics,
+    BreakdownRow,
+    EquityPoint,
+    ExecutionVariant,
+    ExitReason,
+    OrderOutcome,
+    SignalOrderRecord,
+    SimulatedTrade,
+    SimulationResult,
+    TimeframeISOOSReport,
+)
+from src.backtest.simulator import (
+    FundingSchedule,
+    StreamInput,
+    prepare_stream_input,
+    simulate_portfolio,
+    simulate_stream,
+)
+
+__all__ = [
+    "BacktestMetrics",
+    "BreakdownRow",
+    "EquityPoint",
+    "ExecutionVariant",
+    "ExitReason",
+    "FundingSchedule",
+    "OrderOutcome",
+    "SignalOrderRecord",
+    "SimulatedTrade",
+    "SimulationResult",
+    "StreamInput",
+    "TimeframeISOOSReport",
+    "compute_all_breakdowns",
+    "compute_breakdown",
+    "compute_chronological_split_time",
+    "compute_daily_returns_all_calendar_days",
+    "compute_metrics",
+    "compute_metrics_from_simulation",
+    "confluence_score_bucket",
+    "evaluate_timeframe_is_oos",
+    "export_summary_json",
+    "export_trades_csv",
+    "format_ab_comparison_table",
+    "format_breakdown_table",
+    "format_metrics_table",
+    "generate_html_report",
+    "prepare_stream_input",
+    "simulate_portfolio",
+    "simulate_stream",
+]

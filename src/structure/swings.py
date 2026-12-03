@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Literal
 
 import numpy as np
@@ -10,6 +10,8 @@ import pandas as pd
 from pydantic import BaseModel, Field
 
 from src.config import timeframe_to_timedelta
+
+_EPOCH_UTC = datetime(1970, 1, 1, tzinfo=UTC)
 
 DEFAULT_SR_MAX_AGE_BARS: dict[str, int] = {
     "1h": 200,
@@ -167,44 +169,142 @@ def attach_causal_swing_columns(
     return out
 
 
+def _to_utc_ns_array(series: pd.Series) -> np.ndarray:
+    """Convert a UTC-aware (or convertible) datetime Series to int64 nanoseconds."""
+    if isinstance(series.dtype, pd.DatetimeTZDtype):
+        utc_series = series.dt.tz_convert("UTC") if str(series.dt.tz) != "UTC" else series
+    else:
+        utc_series = pd.to_datetime(series, utc=True)
+    return utc_series.dt.as_unit("ns").to_numpy(dtype=np.int64, copy=False)
+
+
+def _dt_to_utc_ns(dt: datetime) -> int:
+    """Convert a timezone-aware datetime to exact UTC int64 nanoseconds without pandas overhead."""
+    if dt.tzinfo is None:
+        raise ValueError("Timestamp must be timezone-aware (UTC).")
+    if isinstance(dt, pd.Timestamp):
+        return int(dt.tz_convert("UTC").as_unit("ns").value)
+    utc_dt = dt if dt.tzinfo is UTC else dt.astimezone(UTC)
+    delta = utc_dt - _EPOCH_UTC
+    return ((delta.days * 86_400 + delta.seconds) * 1_000_000 + delta.microseconds) * 1_000
+
+
+def _filter_unbroken_from_arrays(
+    *,
+    pivots: list[SwingPivot],
+    close_ns: np.ndarray,
+    highs: np.ndarray,
+    lows: np.ndarray,
+    is_monotonic: bool,
+    as_of_ns: int,
+) -> list[SwingPivot]:
+    if not pivots or len(close_ns) == 0:
+        return []
+
+    eligible = [p for p in pivots if _dt_to_utc_ns(p.confirmed_time_utc) <= as_of_ns]
+    if not eligible:
+        return []
+
+    if is_monotonic:
+        end_idx = int(np.searchsorted(close_ns, as_of_ns, side="right"))
+        if end_idx == 0:
+            return []
+        sub_close_ns = close_ns[:end_idx]
+        sub_highs = highs[:end_idx]
+        sub_lows = lows[:end_idx]
+    else:
+        causal_mask = close_ns <= as_of_ns
+        if not causal_mask.any():
+            return []
+        order = np.argsort(close_ns[causal_mask], kind="mergesort")
+        sub_close_ns = close_ns[causal_mask][order]
+        sub_highs = highs[causal_mask][order]
+        sub_lows = lows[causal_mask][order]
+        end_idx = len(sub_close_ns)
+
+    # Suffix extrema strictly within the causal prefix [0, end_idx); NaN propagates like ndarray.max/min.
+    suffix_max = np.maximum.accumulate(sub_highs[::-1])[::-1]
+    suffix_min = np.minimum.accumulate(sub_lows[::-1])[::-1]
+
+    pivot_ns = np.fromiter(
+        (_dt_to_utc_ns(p.pivot_time_utc) for p in eligible),
+        dtype=np.int64,
+        count=len(eligible),
+    )
+    start_indices = np.searchsorted(sub_close_ns, pivot_ns, side="right")
+
+    unbroken: list[SwingPivot] = []
+    for p, start_idx in zip(eligible, start_indices, strict=True):
+        idx = int(start_idx)
+        if idx >= end_idx:
+            unbroken.append(p)
+            continue
+        if (p.kind == "HIGH" and float(suffix_max[idx]) <= p.price) or (
+            p.kind == "LOW" and float(suffix_min[idx]) >= p.price
+        ):
+            unbroken.append(p)
+    return unbroken
+
+
+def _count_breaches_from_arrays(
+    *,
+    zone: SRZone,
+    close_ns: np.ndarray,
+    all_closes: np.ndarray,
+    is_monotonic: bool,
+    as_of_ns: int,
+) -> int:
+    if len(close_ns) == 0:
+        return 0
+    start_ns = _dt_to_utc_ns(zone.first_confirmed_time_utc)
+    if start_ns > as_of_ns:
+        return 0
+
+    if is_monotonic:
+        lo = int(np.searchsorted(close_ns, start_ns, side="left"))
+        hi = int(np.searchsorted(close_ns, as_of_ns, side="right"))
+        if lo >= hi:
+            return 0
+        closes = all_closes[lo:hi]
+    else:
+        mask = (close_ns >= start_ns) & (close_ns <= as_of_ns)
+        if not mask.any():
+            return 0
+        closes = all_closes[mask]
+
+    p_hi = zone.price_high
+    p_lo = zone.price_low
+    above = closes > p_hi
+    below = closes < p_lo
+    either = above | below
+    if int(np.count_nonzero(either)) < 2:
+        return 0
+    sides = above[either]
+    return int(np.count_nonzero(sides[1:] != sides[:-1]))
+
+
 def filter_unbroken_pivots(
     pivots: list[SwingPivot],
     df_with_close_time: pd.DataFrame,
     as_of_time_utc: datetime,
 ) -> list[SwingPivot]:
-    """Return strictly causal pivots confirmed <= ``as_of_time_utc`` not swept by later bars."""
-    as_of_ts = pd.Timestamp(as_of_time_utc)
-    if as_of_ts.tzinfo is None:
-        raise ValueError("as_of_time_utc must be timezone-aware (UTC).")
-    as_of_ts = as_of_ts.tz_convert("UTC")
+    """Return strictly causal pivots confirmed <= ``as_of_time_utc`` not swept by later bars.
 
-    eligible = [
-        p for p in pivots if pd.Timestamp(p.confirmed_time_utc).tz_convert("UTC") <= as_of_ts
-    ]
-    if not eligible or df_with_close_time.empty:
+    Uses ``np.searchsorted`` and backward suffix max/min strictly over ``[:end_idx]``
+    where ``close_time_utc <= as_of_time_utc`` — zero future rows are ever accessed.
+    """
+    as_of_ns = _dt_to_utc_ns(as_of_time_utc)
+    if not pivots or df_with_close_time.empty:
         return []
-
-    sub = df_with_close_time.loc[df_with_close_time["close_time_utc"] <= as_of_ts]
-    if sub.empty:
-        return []
-
-    sub_close = sub["close_time_utc"]
-    sub_highs = sub["high"].to_numpy(dtype=np.float64, copy=False)
-    sub_lows = sub["low"].to_numpy(dtype=np.float64, copy=False)
-
-    unbroken: list[SwingPivot] = []
-    for p in eligible:
-        p_ts = pd.Timestamp(p.pivot_time_utc).tz_convert("UTC")
-        after_mask = (sub_close > p_ts).to_numpy(dtype=bool)
-        if not after_mask.any():
-            unbroken.append(p)
-            continue
-        if (
-            (p.kind == "HIGH" and float(sub_highs[after_mask].max()) <= p.price)
-            or (p.kind == "LOW" and float(sub_lows[after_mask].min()) >= p.price)
-        ):
-            unbroken.append(p)
-    return unbroken
+    close_series = df_with_close_time["close_time_utc"]
+    return _filter_unbroken_from_arrays(
+        pivots=pivots,
+        close_ns=_to_utc_ns_array(close_series),
+        highs=df_with_close_time["high"].to_numpy(dtype=np.float64, copy=False),
+        lows=df_with_close_time["low"].to_numpy(dtype=np.float64, copy=False),
+        is_monotonic=bool(close_series.is_monotonic_increasing),
+        as_of_ns=as_of_ns,
+    )
 
 
 def count_causal_zone_breaches(
@@ -221,34 +321,15 @@ def count_causal_zone_breaches(
     """
     if df_with_close_time.empty:
         return 0
-
-    as_of_ts = pd.Timestamp(as_of_time_utc)
-    if as_of_ts.tzinfo is None:
-        raise ValueError("as_of_time_utc must be timezone-aware (UTC).")
-    as_of_ts = as_of_ts.tz_convert("UTC")
-    start_ts = pd.Timestamp(zone.first_confirmed_time_utc).tz_convert("UTC")
-
-    close_times = df_with_close_time["close_time_utc"]
-    mask = (close_times >= start_ts) & (close_times <= as_of_ts)
-    if not mask.any():
-        return 0
-
-    closes = df_with_close_time.loc[mask, "close"].to_numpy(dtype=np.float64, copy=False)
-    breaches = 0
-    last_outside_side = 0  # +1 above price_high, -1 below price_low
-
-    for c in closes:
-        if np.isnan(c):
-            continue
-        if c > zone.price_high:
-            if last_outside_side == -1:
-                breaches += 1
-            last_outside_side = 1
-        elif c < zone.price_low:
-            if last_outside_side == 1:
-                breaches += 1
-            last_outside_side = -1
-    return breaches
+    as_of_ns = _dt_to_utc_ns(as_of_time_utc)
+    close_series = df_with_close_time["close_time_utc"]
+    return _count_breaches_from_arrays(
+        zone=zone,
+        close_ns=_to_utc_ns_array(close_series),
+        all_closes=df_with_close_time["close"].to_numpy(dtype=np.float64, copy=False),
+        is_monotonic=bool(close_series.is_monotonic_increasing),
+        as_of_ns=as_of_ns,
+    )
 
 
 def build_causal_sr_zones(
@@ -266,16 +347,13 @@ def build_causal_sr_zones(
     if np.isnan(atr_value) or atr_value <= 0.0:
         return []
 
-    as_of_ts = pd.Timestamp(as_of_time_utc)
-    if as_of_ts.tzinfo is None:
-        raise ValueError("as_of_time_utc must be timezone-aware (UTC).")
-    as_of_ts = as_of_ts.tz_convert("UTC")
-
+    as_of_ns = _dt_to_utc_ns(as_of_time_utc)
+    tf_filter = timeframe.strip().lower() if timeframe is not None else None
     eligible = [
         p
         for p in pivots
-        if pd.Timestamp(p.confirmed_time_utc).tz_convert("UTC") <= as_of_ts
-        and (timeframe is None or p.timeframe == timeframe.strip().lower())
+        if _dt_to_utc_ns(p.confirmed_time_utc) <= as_of_ns
+        and (tf_filter is None or p.timeframe == tf_filter)
     ]
     if not eligible:
         return []
@@ -283,44 +361,50 @@ def build_causal_sr_zones(
     eligible.sort(key=lambda p: (p.confirmed_time_utc, p.pivot_index, p.kind))
     tolerance = tolerance_atr * float(atr_value)
 
-    clusters: list[dict[str, object]] = []
-    for pivot in eligible:
-        best_idx: int | None = None
-        best_dist = float("inf")
-        for idx, cluster in enumerate(clusters):
-            center = float(cluster["price_center"])  # type: ignore[arg-type]
-            dist = abs(pivot.price - center)
-            if dist <= tolerance and dist < best_dist:
-                best_dist = dist
-                best_idx = idx
+    n_elig = len(eligible)
+    centers_arr = np.empty(n_elig, dtype=np.float64)
+    sums: list[float] = []
+    counts: list[int] = []
+    prices_list: list[list[float]] = []
+    kinds_list: list[set[str]] = []
+    tfs_list: list[str] = []
+    first_confs: list[datetime] = []
+    last_confs: list[datetime] = []
+    n_clusters = 0
 
-        if best_idx is None:
-            clusters.append(
-                {
-                    "timeframe": pivot.timeframe,
-                    "prices": [pivot.price],
-                    "kinds": {pivot.kind},
-                    "price_center": pivot.price,
-                    "first_confirmed_time_utc": pivot.confirmed_time_utc,
-                    "last_confirmed_time_utc": pivot.confirmed_time_utc,
-                }
-            )
+    for pivot in eligible:
+        px = pivot.price
+        best_idx = -1
+        if n_clusters > 0:
+            diffs = np.abs(centers_arr[:n_clusters] - px)
+            cand_idx = int(np.argmin(diffs))
+            if float(diffs[cand_idx]) <= tolerance:
+                best_idx = cand_idx
+
+        if best_idx < 0:
+            centers_arr[n_clusters] = px
+            sums.append(px)
+            counts.append(1)
+            prices_list.append([px])
+            kinds_list.append({pivot.kind})
+            tfs_list.append(pivot.timeframe)
+            first_confs.append(pivot.confirmed_time_utc)
+            last_confs.append(pivot.confirmed_time_utc)
+            n_clusters += 1
         else:
-            cluster = clusters[best_idx]
-            prices: list[float] = cluster["prices"]  # type: ignore[assignment]
-            kinds: set[str] = cluster["kinds"]  # type: ignore[assignment]
-            prices.append(pivot.price)
-            kinds.add(pivot.kind)
-            cluster["price_center"] = float(np.mean(prices))
-            cluster["last_confirmed_time_utc"] = max(
-                cluster["last_confirmed_time_utc"],  # type: ignore[type-var]
-                pivot.confirmed_time_utc,
-            )
+            new_sum = sums[best_idx] + px
+            new_cnt = counts[best_idx] + 1
+            sums[best_idx] = new_sum
+            counts[best_idx] = new_cnt
+            centers_arr[best_idx] = new_sum / new_cnt
+            prices_list[best_idx].append(px)
+            kinds_list[best_idx].add(pivot.kind)
+            last_confs[best_idx] = max(last_confs[best_idx], pivot.confirmed_time_utc)
 
     zones: list[SRZone] = []
-    for cluster in clusters:
-        prices = cluster["prices"]  # type: ignore[assignment]
-        kinds = cluster["kinds"]  # type: ignore[assignment]
+    for i in range(n_clusters):
+        prices = prices_list[i]
+        kinds = kinds_list[i]
         if kinds == {"HIGH"}:
             ztype: Literal["SUPPORT", "RESISTANCE", "FLIP"] = "RESISTANCE"
         elif kinds == {"LOW"}:
@@ -328,20 +412,20 @@ def build_causal_sr_zones(
         else:
             ztype = "FLIP"
 
-        last_conf = cluster["last_confirmed_time_utc"]
+        last_conf = last_confs[i]
         zones.append(
             SRZone(
-                timeframe=str(cluster["timeframe"]),
-                price_center=float(cluster["price_center"]),  # type: ignore[arg-type]
+                timeframe=tfs_list[i],
+                price_center=float(centers_arr[i]),
                 price_low=float(min(prices)),
                 price_high=float(max(prices)),
-                touch_count=len(prices),
-                first_confirmed_time_utc=cluster["first_confirmed_time_utc"],  # type: ignore[arg-type]
-                last_confirmed_time_utc=last_conf,  # type: ignore[arg-type]
-                last_touch_time_utc=last_conf,  # type: ignore[arg-type]
+                touch_count=counts[i],
+                first_confirmed_time_utc=first_confs[i],
+                last_confirmed_time_utc=last_conf,
+                last_touch_time_utc=last_conf,
                 breach_count=0,
                 zone_type=ztype,
-                pivot_prices=list(prices),
+                pivot_prices=prices,
             )
         )
 
@@ -378,13 +462,36 @@ def get_active_sr_zones(
     if not all_zones:
         return []
 
-    as_of_ts = pd.Timestamp(as_of_time_utc).tz_convert("UTC")
+    as_of_ns = _dt_to_utc_ns(as_of_time_utc)
     age_limit_bars = (
         DEFAULT_SR_MAX_AGE_BARS.get(tf_norm, 180) if max_age_bars is None else int(max_age_bars)
     )
-    max_age_td = age_limit_bars * timeframe_to_timedelta(tf_norm)
+    max_age_ns = int(
+        (age_limit_bars * timeframe_to_timedelta(tf_norm)).total_seconds() * 1_000_000_000
+    )
 
-    unbroken_tf = filter_unbroken_pivots(pivots, df_with_close_time, as_of_time_utc)
+    if df_with_close_time.empty:
+        close_ns = np.empty(0, dtype=np.int64)
+        highs = np.empty(0, dtype=np.float64)
+        lows = np.empty(0, dtype=np.float64)
+        closes = np.empty(0, dtype=np.float64)
+        is_mono = True
+    else:
+        close_series = df_with_close_time["close_time_utc"]
+        close_ns = _to_utc_ns_array(close_series)
+        highs = df_with_close_time["high"].to_numpy(dtype=np.float64, copy=False)
+        lows = df_with_close_time["low"].to_numpy(dtype=np.float64, copy=False)
+        closes = df_with_close_time["close"].to_numpy(dtype=np.float64, copy=False)
+        is_mono = bool(close_series.is_monotonic_increasing)
+
+    unbroken_tf = _filter_unbroken_from_arrays(
+        pivots=pivots,
+        close_ns=close_ns,
+        highs=highs,
+        lows=lows,
+        is_monotonic=is_mono,
+        as_of_ns=as_of_ns,
+    )
     unbroken_prices = [p.price for p in unbroken_tf]
     tol = tolerance_atr * float(atr_value)
 
@@ -395,12 +502,17 @@ def get_active_sr_zones(
             continue
 
         # 2. Causal recency check relative to last_touch_time_utc
-        last_touch_ts = pd.Timestamp(z.last_touch_time_utc).tz_convert("UTC")
-        if (as_of_ts - last_touch_ts) > max_age_td:
+        if (as_of_ns - _dt_to_utc_ns(z.last_touch_time_utc)) > max_age_ns:
             continue
 
         # 3. Causal breach-decay check (< max_zone_breaches)
-        breaches = count_causal_zone_breaches(z, df_with_close_time, as_of_time_utc)
+        breaches = _count_breaches_from_arrays(
+            zone=z,
+            close_ns=close_ns,
+            all_closes=closes,
+            is_monotonic=is_mono,
+            as_of_ns=as_of_ns,
+        )
         if breaches >= max_zone_breaches:
             continue
 

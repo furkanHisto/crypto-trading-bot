@@ -1,5 +1,5 @@
-# Crypto Trading Bot — Configuration (Phase 1 & Phase 2)
-# Exchange-agnostic USDT Perpetual Futures market data, strategy & risk configuration.
+# Crypto Trading Bot — Configuration (Phases 1–3)
+# Exchange-agnostic USDT Perpetual Futures market data, strategy, risk & backtest configuration.
 # Change `exchange_id` (e.g., okx, bybit, krakenfutures, hyperliquid, binanceusdm)
 # without modifying any Python code.
 
@@ -23,6 +23,16 @@ timeframes:
 # warmup_bars, pagination stops cleanly at the oldest available closed candle.
 warmup_bars: 1000
 
+# Extended historical OHLCV targets per timeframe (used by `scripts/fetch_history.py --extended`).
+# 1w stops cleanly at each perpetual contract's oldest exchange listing candle.
+history_target_bars:
+  5m: 17280   # ~60 days
+  15m: 17280  # ~180 days
+  1h: 8760    # ~365 days
+  4h: 4380    # ~730 days
+  1d: 1095    # ~1095 days (includes 365d warmup prior to 4h window)
+  1w: 2000    # Full available OKX perp history
+
 # Local Parquet root directory (ignored by git).
 data_dir: data/parquet
 
@@ -34,7 +44,7 @@ exchange_options:
   retry_backoff_seconds: 1.5
   ohlcv_batch_limit: 100
   funding_batch_limit: 100
-  funding_max_records: 1000
+  funding_max_records: 3500
 
 strategy:
   atr_period: 14
@@ -92,3 +102,15 @@ risk:
   tp2_fallback_r: 3.00
   max_leverage: 10.0
   default_equity_usd: 10000.0
+
+backtest:
+  initial_equity_usd: 10000.0
+  taker_fee_pct: 0.0005
+  maker_fee_pct: 0.0002
+  slippage_pct: 0.0002
+  tp1_partial_pct: 0.50
+  breakeven_fee_buffer_pct: 0.0012
+  runner_band_invalidation_exit: true
+  max_concurrent_positions_per_symbol_tf: 1
+  oos_split_ratio: 0.30
+  limit_order_ttl_bars: 2

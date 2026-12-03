@@ -158,6 +158,7 @@ class ExchangeClient(ABC):
         since: int | None = None,
         limit: int = 1_000,
         now_utc: datetime | None = None,
+        before_ts_ms: int | None = None,
     ) -> pd.DataFrame:
         """Fetch closed historical OHLCV candles with pagination."""
 
@@ -168,6 +169,7 @@ class ExchangeClient(ABC):
         since: int | None = None,
         limit: int = 1_000,
         now_utc: datetime | None = None,
+        before_ts_ms: int | None = None,
     ) -> pd.DataFrame:
         """Fetch historical funding rates with pagination."""
 
@@ -283,16 +285,21 @@ class CCXTExchangeClient(ExchangeClient):
         since: int | None = None,
         limit: int = 1_000,
         now_utc: datetime | None = None,
+        before_ts_ms: int | None = None,
     ) -> pd.DataFrame:
         """Fetch closed OHLCV candles with pagination.
 
         - If ``since`` is provided: paginates forward from ``since`` up to ``now_utc``.
-        - If ``since`` is None: paginates backward from the latest available candle until
+        - If ``since`` is None and ``before_ts_ms`` is provided: paginates backward starting
+          strictly before ``before_ts_ms`` (resumable backfill without re-fetching newer bars).
+        - If both are None: paginates backward from the latest available candle until
           at least ``limit`` closed candles are collected OR the exchange's oldest available
           historical candle is reached (stopping cleanly without an infinite loop).
         """
         if limit < 1:
             raise ValueError("limit must be >= 1.")
+        if since is not None and before_ts_ms is not None:
+            raise ValueError("Specify at most one of 'since' or 'before_ts_ms'.")
 
         await self._ensure_markets()
         tf_ms = timeframe_to_ms(timeframe)
@@ -319,6 +326,7 @@ class CCXTExchangeClient(ExchangeClient):
             now_ts=now_ts,
             now_ms=now_ms,
             batch_limit=batch_limit,
+            before_ts_ms=before_ts_ms,
         )
 
     async def _fetch_ohlcv_forward(
@@ -372,30 +380,36 @@ class CCXTExchangeClient(ExchangeClient):
         now_ts: pd.Timestamp,
         now_ms: int,
         batch_limit: int,
+        before_ts_ms: int | None = None,
     ) -> pd.DataFrame:
         rows_by_ts: dict[int, list[Any]] = {}
         closed_count = 0
 
-        # Step 1: Fetch the newest available page (since=None works across all CCXT venues).
-        latest_batch = await self._fetch_ohlcv_page(
-            symbol, timeframe, since=None, limit=batch_limit
-        )
-        if not latest_batch:
-            return empty_ohlcv_dataframe()
+        if before_ts_ms is None:
+            # Step 1: Fetch the newest available page (since=None works across all CCXT venues).
+            latest_batch = await self._fetch_ohlcv_page(
+                symbol, timeframe, since=None, limit=batch_limit
+            )
+            if not latest_batch:
+                return empty_ohlcv_dataframe()
 
-        for row in latest_batch:
-            ts = int(row[0])
-            rows_by_ts[ts] = row[:6]
+            for row in latest_batch:
+                ts = int(row[0])
+                rows_by_ts[ts] = row[:6]
 
-        oldest_ts = min(rows_by_ts)
-        closed_count = sum(1 for ts in rows_by_ts if ts + tf_ms <= now_ms)
-        observed_page = max(1, len(latest_batch))
+            oldest_ts = min(rows_by_ts)
+            closed_count = sum(1 for ts in rows_by_ts if ts + tf_ms <= now_ms)
+            observed_page = max(1, len(latest_batch))
+        else:
+            # Resumable backward backfill anchored immediately at `before_ts_ms`.
+            oldest_ts = int(before_ts_ms)
+            observed_page = max(2, batch_limit)
 
         # Safety ceiling to guarantee termination even under unexpected exchange responses.
         max_pages = max(25, (target_bars // max(1, min(batch_limit, observed_page) // 2)) + 30)
         prev_window_since: int | None = None
 
-        for _ in range(max_pages):
+        for page_num in range(1, max_pages + 1):
             if closed_count >= target_bars:
                 break
             if oldest_ts <= 0:
@@ -449,7 +463,8 @@ class CCXTExchangeClient(ExchangeClient):
             older_timestamps = [ts for ts in batch_timestamps if ts < oldest_ts]
             for row in batch:
                 ts = int(row[0])
-                rows_by_ts[ts] = row[:6]
+                if before_ts_ms is None or ts <= before_ts_ms:
+                    rows_by_ts[ts] = row[:6]
 
             batch_max_older = max(older_timestamps)
 
@@ -468,7 +483,9 @@ class CCXTExchangeClient(ExchangeClient):
                         break
                     bridge_ts_list = [int(r[0]) for r in bridge_batch]
                     for r in bridge_batch:
-                        rows_by_ts[int(r[0])] = r[:6]
+                        rts = int(r[0])
+                        if before_ts_ms is None or rts <= before_ts_ms:
+                            rows_by_ts[rts] = r[:6]
                     bridge_max = max(bridge_ts_list)
                     if bridge_max < bridge_cursor:
                         break
@@ -476,6 +493,17 @@ class CCXTExchangeClient(ExchangeClient):
 
             oldest_ts = batch_oldest_ts
             closed_count = sum(1 for ts in rows_by_ts if ts + tf_ms <= now_ms)
+            if page_num % 25 == 0:
+                logger.info(
+                    "[%s] %s %s backward progress: %d/%d closed bars (oldest=%s, page=%d)",
+                    self.exchange_id,
+                    symbol,
+                    timeframe,
+                    closed_count,
+                    target_bars,
+                    pd.Timestamp(oldest_ts, unit="ms", tz="UTC").strftime("%Y-%m-%d %H:%M UTC"),
+                    page_num,
+                )
             if next_since == 0:
                 break
 
@@ -488,10 +516,21 @@ class CCXTExchangeClient(ExchangeClient):
         since: int | None = None,
         limit: int = 1_000,
         now_utc: datetime | None = None,
+        before_ts_ms: int | None = None,
     ) -> pd.DataFrame:
-        """Fetch historical funding rates with pagination and graceful termination."""
+        """Fetch historical funding rates with pagination and graceful termination.
+
+        - If ``since`` is set: paginates forward from ``since`` up to ``now_utc``.
+        - If ``before_ts_ms`` is set: paginates backward strictly before ``before_ts_ms``.
+        - Otherwise: fetches newest page first, then walks strictly backward using pure
+          ``until`` pagination (mapping cleanly to OKX v5 ``after`` without conflicting
+          ``before`` constraints), falling back to windowed ``since``+``until`` if a venue
+          ignores ``until`` alone.
+        """
         if limit < 1:
             raise ValueError("limit must be >= 1.")
+        if since is not None and before_ts_ms is not None:
+            raise ValueError("Specify at most one of 'since' or 'before_ts_ms'.")
 
         await self._ensure_markets()
         if not self._exchange.has.get("fetchFundingRateHistory", False):
@@ -546,68 +585,104 @@ class CCXTExchangeClient(ExchangeClient):
                     break
                 cursor = next_cursor
         else:
-            # Fetch newest funding rates first, then walk backward using `until` or 8h windows.
-            first_batch = await self._call_with_retry(
-                f"fetch_funding_rate_history({symbol}, since=None, limit={batch_limit})",
-                lambda: self._exchange.fetch_funding_rate_history(symbol, limit=batch_limit),
-            )
-            for item in first_batch or []:
-                ts = item.get("timestamp")
-                rate = item.get("fundingRate")
-                if ts is None or rate is None:
-                    continue
-                ts_int = int(ts)
-                if ts_int <= now_ms:
-                    records_by_ts[ts_int] = {
-                        "timestamp": ts_int,
-                        "symbol": symbol,
-                        "funding_rate": float(rate),
-                    }
+            oldest_ts: int | None = None
+            interval_ms = 8 * 3_600 * 1_000
 
-            if records_by_ts:
-                oldest_ts = min(records_by_ts)
-                # Infer typical funding interval (default 8h = 28,800,000 ms).
-                sorted_ts = sorted(records_by_ts)
-                if len(sorted_ts) >= 2:
-                    diffs = [b - a for a, b in itertools.pairwise(sorted_ts) if b > a]
-                    interval_ms = int(pd.Series(diffs).median()) if diffs else 8 * 3_600 * 1_000
-                else:
-                    interval_ms = 8 * 3_600 * 1_000
+            if before_ts_ms is None:
+                first_batch = await self._call_with_retry(
+                    f"fetch_funding_rate_history({symbol}, since=None, limit={batch_limit})",
+                    lambda: self._exchange.fetch_funding_rate_history(symbol, limit=batch_limit),
+                )
+                for item in first_batch or []:
+                    ts = item.get("timestamp")
+                    rate = item.get("fundingRate")
+                    if ts is None or rate is None:
+                        continue
+                    ts_int = int(ts)
+                    if ts_int <= now_ms:
+                        records_by_ts[ts_int] = {
+                            "timestamp": ts_int,
+                            "symbol": symbol,
+                            "funding_rate": float(rate),
+                        }
+                if records_by_ts:
+                    oldest_ts = min(records_by_ts)
+                    sorted_ts = sorted(records_by_ts)
+                    if len(sorted_ts) >= 2:
+                        diffs = [b - a for a, b in itertools.pairwise(sorted_ts) if b > a]
+                        if diffs:
+                            interval_ms = int(pd.Series(diffs).median())
+            else:
+                oldest_ts = int(before_ts_ms)
 
-                max_pages = max(20, (limit // max(1, batch_limit)) + 15)
+            if oldest_ts is not None:
+                max_pages = max(20, (limit // max(1, batch_limit)) + 20)
+                use_until_only = True
                 prev_window_since: int | None = None
-                for _ in range(max_pages):
+
+                for page_num in range(1, max_pages + 1):
                     if len(records_by_ts) >= limit or oldest_ts <= 0:
                         break
-                    step_records = max(1, batch_limit - 1)
-                    next_since = oldest_ts - step_records * interval_ms
-                    if next_since <= 0:
-                        if prev_window_since == 0:
+
+                    until_cursor = oldest_ts - 1
+                    batch: list[dict[str, Any]] | None = None
+
+                    if use_until_only:
+                        batch = await self._call_with_retry(
+                            f"fetch_funding_rate_history({symbol}, until={until_cursor})",
+                            lambda uc=until_cursor: self._exchange.fetch_funding_rate_history(
+                                symbol,
+                                since=None,
+                                limit=batch_limit,
+                                params={"until": uc},
+                            ),
+                        )
+                        valid_check = [
+                            int(item["timestamp"])
+                            for item in (batch or [])
+                            if item.get("timestamp") is not None
+                            and item.get("fundingRate") is not None
+                        ]
+                        # If the venue returned records but none older than oldest_ts, retry once
+                        # with explicit windowed `since` + `until` for venues ignoring bare `until`.
+                        if valid_check and min(valid_check) >= oldest_ts:
+                            use_until_only = False
+                            batch = None
+
+                    if not use_until_only:
+                        step_records = max(1, batch_limit - 1)
+                        next_since = oldest_ts - step_records * interval_ms
+                        if next_since <= 0:
+                            if prev_window_since == 0:
+                                break
+                            next_since = 0
+                        if next_since >= oldest_ts or (
+                            prev_window_since is not None and next_since >= prev_window_since
+                        ):
                             break
-                        next_since = 0
-                    if next_since >= oldest_ts or (
-                        prev_window_since is not None and next_since >= prev_window_since
-                    ):
-                        break
-                    prev_window_since = next_since
-                    batch = await self._call_with_retry(
-                        f"fetch_funding_rate_history({symbol}, since={next_since}, until={oldest_ts - 1})",
-                        lambda ws=next_since, ot=oldest_ts: self._exchange.fetch_funding_rate_history(
-                            symbol,
-                            since=ws,
-                            limit=batch_limit,
-                            params={"until": ot - 1},
-                        ),
-                    )
+                        prev_window_since = next_since
+                        batch = await self._call_with_retry(
+                            f"fetch_funding_rate_history({symbol}, since={next_since}, until={until_cursor})",
+                            lambda ws=next_since, uc=until_cursor: (
+                                self._exchange.fetch_funding_rate_history(
+                                    symbol,
+                                    since=ws,
+                                    limit=batch_limit,
+                                    params={"until": uc},
+                                )
+                            ),
+                        )
+
                     if not batch:
+                        logger.info(
+                            "[%s] %s funding history reached oldest available record at %s (%d rows).",
+                            self.exchange_id,
+                            symbol,
+                            pd.Timestamp(oldest_ts, unit="ms", tz="UTC").isoformat(),
+                            len(records_by_ts),
+                        )
                         break
-                    valid_batch_ts = [
-                        int(item["timestamp"])
-                        for item in batch
-                        if item.get("timestamp") is not None and item.get("fundingRate") is not None
-                    ]
-                    if not valid_batch_ts or min(valid_batch_ts) >= oldest_ts:
-                        break
+
                     older_ts: list[int] = []
                     for item in batch:
                         ts = item.get("timestamp")
@@ -622,10 +697,28 @@ class CCXTExchangeClient(ExchangeClient):
                                 "funding_rate": float(rate),
                             }
                             older_ts.append(ts_int)
+
                     if not older_ts:
+                        logger.info(
+                            "[%s] %s funding history returned no older records before %s (%d rows).",
+                            self.exchange_id,
+                            symbol,
+                            pd.Timestamp(oldest_ts, unit="ms", tz="UTC").isoformat(),
+                            len(records_by_ts),
+                        )
                         break
+
                     oldest_ts = min(older_ts)
-                    if next_since == 0:
+                    if page_num % 10 == 0:
+                        logger.info(
+                            "[%s] %s funding backward progress: %d/%d rows (oldest=%s)",
+                            self.exchange_id,
+                            symbol,
+                            len(records_by_ts),
+                            limit,
+                            pd.Timestamp(oldest_ts, unit="ms", tz="UTC").strftime("%Y-%m-%d %H:%M UTC"),
+                        )
+                    if not use_until_only and prev_window_since == 0:
                         break
 
         if not records_by_ts:

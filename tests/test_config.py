@@ -9,6 +9,7 @@ import pytest
 from pydantic import ValidationError
 
 from src.config import (
+    BacktestConfig,
     RiskConfig,
     StrategyConfig,
     load_settings,
@@ -52,6 +53,46 @@ def test_load_default_settings_yaml() -> None:
     assert settings.risk.min_sl_pct_for_timeframe("15m") == 0.0035
     assert settings.risk.min_sl_pct_for_timeframe("1h") == 0.0050
     assert settings.risk.min_sl_pct_for_timeframe("4h") == 0.0050
+
+    # Phase 3 BacktestConfig & extended history target defaults loaded from YAML
+    assert settings.backtest.initial_equity_usd == 10_000.0
+    assert settings.backtest.taker_fee_pct == 0.0005
+    assert settings.backtest.maker_fee_pct == 0.0002
+    assert settings.backtest.slippage_pct == 0.0002
+    assert settings.backtest.tp1_partial_pct == 0.50
+    assert settings.backtest.breakeven_fee_buffer_pct == 0.0012
+    assert settings.backtest.runner_band_invalidation_exit is True
+    assert settings.backtest.max_concurrent_positions_per_symbol_tf == 1
+    assert settings.backtest.oos_split_ratio == 0.30
+    assert settings.backtest.limit_order_ttl_bars == 2
+    assert settings.target_bars_for_timeframe("5m", extended=True) == 17_280
+    assert settings.target_bars_for_timeframe("15m", extended=True) == 17_280
+    assert settings.target_bars_for_timeframe("1h", extended=True) == 8_760
+    assert settings.target_bars_for_timeframe("4h", extended=True) == 4_380
+    assert settings.target_bars_for_timeframe("1d", extended=True) == 1_095
+    assert settings.target_bars_for_timeframe("1w", extended=True) == 2_000
+    assert settings.target_bars_for_timeframe("5m", extended=False) == settings.warmup_bars
+    assert settings.exchange_options.funding_max_records == 3_500
+
+
+def test_backtest_config_backward_compatibility_and_validation(tmp_path: Path) -> None:
+    """YAML files written before Phase 3 (without `backtest:`) must still load cleanly."""
+    legacy_yaml = tmp_path / "legacy.yaml"
+    legacy_yaml.write_text(
+        "exchange_id: okx\nsymbols: [BTC/USDT:USDT]\ntimeframes: [15m, 1h]\nwarmup_bars: 1000\n",
+        encoding="utf-8",
+    )
+    loaded = load_settings(legacy_yaml, env_path=None)
+    assert loaded.backtest == BacktestConfig()
+
+    with pytest.raises(ValidationError):
+        BacktestConfig(tp1_partial_pct=1.0)
+    with pytest.raises(ValidationError):
+        BacktestConfig(oos_split_ratio=0.0)
+    with pytest.raises(ValidationError):
+        BacktestConfig(limit_order_ttl_bars=0)
+    with pytest.raises(ValidationError):
+        BacktestConfig(initial_equity_usd=0.0)
 
 
 def test_timeframe_conversions() -> None:

@@ -5,8 +5,10 @@ from __future__ import annotations
 import os
 import re
 from dataclasses import dataclass, field
+from datetime import timedelta
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from src.config import timeframe_to_timedelta
@@ -322,3 +324,126 @@ def upsert_funding_rates(
     )
     _atomic_write_parquet(combined, path)
     return path, len(combined)
+
+
+@dataclass
+class FundingValidationReport:
+    """Structured integrity report for a historical perpetual funding-rate dataset."""
+
+    is_valid: bool
+    row_count: int
+    duplicate_count: int
+    is_monotonic_increasing: bool
+    nan_or_inf_count: int
+    gaps: list[CandleGap] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
+    first_timestamp: pd.Timestamp | None = None
+    last_timestamp: pd.Timestamp | None = None
+    min_rate: float | None = None
+    max_rate: float | None = None
+
+
+def validate_funding_dataframe(
+    df: pd.DataFrame,
+    expected_interval_hours: int = 8,
+    max_abs_rate: float = 0.10,
+) -> FundingValidationReport:
+    """Validate UTC ordering, deduplication, finite numeric rates, and 8h interval gaps."""
+    errors: list[str] = []
+    gaps: list[CandleGap] = []
+
+    if df.empty:
+        return FundingValidationReport(
+            is_valid=False,
+            row_count=0,
+            duplicate_count=0,
+            is_monotonic_increasing=True,
+            nan_or_inf_count=0,
+            gaps=[],
+            errors=["Funding rate DataFrame is empty."],
+        )
+
+    required_cols = ("timestamp", "funding_rate")
+    missing_cols = [col for col in required_cols if col not in df.columns]
+    if missing_cols:
+        return FundingValidationReport(
+            is_valid=False,
+            row_count=len(df),
+            duplicate_count=0,
+            is_monotonic_increasing=False,
+            nan_or_inf_count=0,
+            gaps=[],
+            errors=[f"Missing required funding columns: {missing_cols}"],
+        )
+
+    ts = df["timestamp"]
+    is_utc = isinstance(ts.dtype, pd.DatetimeTZDtype) and str(ts.dt.tz) == "UTC"
+    if not is_utc:
+        errors.append("timestamp column must be timezone-aware UTC (datetime64[ns, UTC]).")
+
+    duplicate_count = int(ts.duplicated().sum())
+    if duplicate_count > 0:
+        errors.append(f"Found {duplicate_count} duplicate funding timestamp(s).")
+
+    is_monotonic = bool(ts.is_monotonic_increasing)
+    if not is_monotonic:
+        errors.append("Funding timestamps are not sorted in monotonic ascending order.")
+
+    rates = pd.to_numeric(df["funding_rate"], errors="coerce").to_numpy(dtype=np.float64)
+    nan_or_inf_count = int((~np.isfinite(rates)).sum())
+    if nan_or_inf_count > 0:
+        errors.append(f"Found {nan_or_inf_count} NaN/inf funding_rate value(s).")
+
+    finite_rates = rates[np.isfinite(rates)]
+    min_rate = float(finite_rates.min()) if len(finite_rates) > 0 else None
+    max_rate = float(finite_rates.max()) if len(finite_rates) > 0 else None
+    if len(finite_rates) > 0 and float(np.max(np.abs(finite_rates))) > max_abs_rate:
+        errors.append(
+            f"Funding rate magnitude exceeds sanity threshold {max_abs_rate:.2%} "
+            f"(min={min_rate:.4%}, max={max_rate:.4%})."
+        )
+
+    interval = timedelta(hours=expected_interval_hours)
+    if len(df) >= 2 and isinstance(ts.dtype, pd.DatetimeTZDtype):
+        ordered_ts = ts if is_monotonic else ts.sort_values()
+        # Tolerance of 60s handles exchange millisecond jitter around 00:00/08:00/16:00 UTC.
+        tolerance = timedelta(seconds=60)
+        diffs = ordered_ts.diff()
+        gap_mask = diffs > (interval + tolerance)
+        if gap_mask.any():
+            for idx in ordered_ts.index[gap_mask]:
+                pos = ordered_ts.index.get_loc(idx)
+                prev_ts = ordered_ts.iloc[pos - 1]
+                curr_ts = ordered_ts.iloc[pos]
+                missing = round((curr_ts - prev_ts) / interval) - 1
+                if missing > 0:
+                    gaps.append(
+                        CandleGap(
+                            expected_start=prev_ts + interval,
+                            actual_next=curr_ts,
+                            missing_bars=missing,
+                        )
+                    )
+            if gaps:
+                total_missing = sum(g.missing_bars for g in gaps)
+                errors.append(
+                    f"Detected {len(gaps)} funding gap(s) totaling {total_missing} missing "
+                    f"{expected_interval_hours}h record(s)."
+                )
+
+    first_ts = ts.iloc[0] if len(df) > 0 and isinstance(ts.dtype, pd.DatetimeTZDtype) else None
+    last_ts = ts.iloc[-1] if len(df) > 0 and isinstance(ts.dtype, pd.DatetimeTZDtype) else None
+
+    return FundingValidationReport(
+        is_valid=len(errors) == 0,
+        row_count=len(df),
+        duplicate_count=duplicate_count,
+        is_monotonic_increasing=is_monotonic,
+        nan_or_inf_count=nan_or_inf_count,
+        gaps=gaps,
+        errors=errors,
+        first_timestamp=first_ts,
+        last_timestamp=last_ts,
+        min_rate=min_rate,
+        max_rate=max_rate,
+    )

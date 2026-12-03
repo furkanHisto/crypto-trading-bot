@@ -2,6 +2,7 @@
 
 Usage:
     python scripts/fetch_history.py
+    python scripts/fetch_history.py --extended --incremental
     python scripts/fetch_history.py --config config/settings.yaml --bars 1000
 """
 
@@ -22,11 +23,13 @@ if str(_REPO_ROOT) not in sys.path:
 from src.config import Settings, load_settings, timeframe_to_ms
 from src.data.exchange_client import CCXTExchangeClient
 from src.data.storage import (
+    FundingValidationReport,
     ValidationReport,
     load_funding_rates,
     load_ohlcv,
     upsert_funding_rates,
     upsert_ohlcv,
+    validate_funding_dataframe,
 )
 
 logger = logging.getLogger("fetch_history")
@@ -50,10 +53,12 @@ class OHLCVFetchResult:
 class FundingFetchResult:
     symbol: str
     path: Path | None
-    record_count: int
-    first_timestamp: str | None = None
-    last_timestamp: str | None = None
+    report: FundingValidationReport | None
     error: str | None = None
+
+    @property
+    def ok(self) -> bool:
+        return self.error is None and self.report is not None and self.report.is_valid
 
 
 async def fetch_all_history(
@@ -61,13 +66,19 @@ async def fetch_all_history(
     symbols: list[str] | None = None,
     timeframes: list[str] | None = None,
     target_bars: int | None = None,
+    extended: bool = False,
     fetch_funding: bool = True,
     incremental: bool = False,
 ) -> tuple[list[OHLCVFetchResult], list[FundingFetchResult]]:
-    """Download historical OHLCV + funding rates for configured markets and persist to Parquet."""
+    """Download historical OHLCV + funding rates for configured markets and persist to Parquet.
+
+    When ``incremental=True`` and local Parquet already exists, performs a bi-directional
+    resumable sync:
+      1. Forward catch-up from the newest stored timestamp to ``now_utc``.
+      2. Backward backfill strictly before the oldest stored timestamp if ``len < target_bars``.
+    """
     active_symbols = symbols or settings.symbols
     active_timeframes = timeframes or settings.timeframes
-    bars = target_bars if target_bars is not None else settings.warmup_bars
 
     ohlcv_results: list[OHLCVFetchResult] = []
     funding_results: list[FundingFetchResult] = []
@@ -78,36 +89,88 @@ async def fetch_all_history(
     ) as client:
         for symbol in active_symbols:
             for timeframe in active_timeframes:
+                bars = (
+                    target_bars
+                    if target_bars is not None
+                    else settings.target_bars_for_timeframe(timeframe, extended=extended)
+                )
                 logger.info(
-                    "Fetching %s %s from %s (target=%d closed bars)...",
+                    "Fetching %s %s from %s (target=%d closed bars, incremental=%s)...",
                     symbol,
                     timeframe,
                     settings.exchange_id,
                     bars,
+                    incremental,
                 )
                 try:
-                    since_ms: int | None = None
-                    if incremental:
-                        existing = load_ohlcv(
-                            settings.data_dir, settings.exchange_id, symbol, timeframe
+                    existing = (
+                        load_ohlcv(settings.data_dir, settings.exchange_id, symbol, timeframe)
+                        if incremental
+                        else None
+                    )
+                    if existing is not None and not existing.empty:
+                        # 1. Forward catch-up for any newer closed candles.
+                        last_ts_ms = int(existing["timestamp"].iloc[-1].timestamp() * 1000)
+                        since_ms = last_ts_ms + timeframe_to_ms(timeframe)
+                        fwd_df = await client.fetch_ohlcv(
+                            symbol=symbol,
+                            timeframe=timeframe,
+                            since=since_ms,
+                            limit=bars,
                         )
-                        if len(existing) >= bars:
-                            last_ts_ms = int(existing["timestamp"].iloc[-1].timestamp() * 1000)
-                            since_ms = last_ts_ms + timeframe_to_ms(timeframe)
+                        path, report = upsert_ohlcv(
+                            fwd_df,
+                            data_dir=settings.data_dir,
+                            exchange_id=settings.exchange_id,
+                            symbol=symbol,
+                            timeframe=timeframe,
+                        )
 
-                    df = await client.fetch_ohlcv(
-                        symbol=symbol,
-                        timeframe=timeframe,
-                        since=since_ms,
-                        limit=bars,
-                    )
-                    path, report = upsert_ohlcv(
-                        df,
-                        data_dir=settings.data_dir,
-                        exchange_id=settings.exchange_id,
-                        symbol=symbol,
-                        timeframe=timeframe,
-                    )
+                        # 2. Backward backfill if still shorter than target_bars.
+                        if report.row_count < bars:
+                            merged = load_ohlcv(
+                                settings.data_dir, settings.exchange_id, symbol, timeframe
+                            )
+                            first_ts_ms = int(merged["timestamp"].iloc[0].timestamp() * 1000)
+                            needed = (bars - len(merged)) + 2
+                            logger.info(
+                                "Backfilling %s %s backward before %s (have=%d, target=%d, need=%d)...",
+                                symbol,
+                                timeframe,
+                                merged["timestamp"].iloc[0].strftime("%Y-%m-%d %H:%M UTC"),
+                                len(merged),
+                                bars,
+                                needed,
+                            )
+                            bwd_df = await client.fetch_ohlcv(
+                                symbol=symbol,
+                                timeframe=timeframe,
+                                limit=needed,
+                                before_ts_ms=first_ts_ms,
+                            )
+                            if not bwd_df.empty:
+                                path, report = upsert_ohlcv(
+                                    bwd_df,
+                                    data_dir=settings.data_dir,
+                                    exchange_id=settings.exchange_id,
+                                    symbol=symbol,
+                                    timeframe=timeframe,
+                                )
+                    else:
+                        df = await client.fetch_ohlcv(
+                            symbol=symbol,
+                            timeframe=timeframe,
+                            since=None,
+                            limit=bars,
+                        )
+                        path, report = upsert_ohlcv(
+                            df,
+                            data_dir=settings.data_dir,
+                            exchange_id=settings.exchange_id,
+                            symbol=symbol,
+                            timeframe=timeframe,
+                        )
+
                     ohlcv_results.append(
                         OHLCVFetchResult(
                             symbol=symbol,
@@ -131,50 +194,71 @@ async def fetch_all_history(
                     )
 
             if fetch_funding:
-                logger.info("Fetching funding rate history for %s...", symbol)
+                funding_limit = settings.exchange_options.funding_max_records
+                logger.info(
+                    "Fetching funding rate history for %s (max_records=%d, incremental=%s)...",
+                    symbol,
+                    funding_limit,
+                    incremental,
+                )
                 try:
-                    since_funding: int | None = None
-                    if incremental:
-                        existing_funding = load_funding_rates(
-                            settings.data_dir, settings.exchange_id, symbol
+                    existing_funding = (
+                        load_funding_rates(settings.data_dir, settings.exchange_id, symbol)
+                        if incremental
+                        else None
+                    )
+                    if existing_funding is not None and not existing_funding.empty:
+                        # 1. Forward catch-up.
+                        last_f_ms = int(existing_funding["timestamp"].iloc[-1].timestamp() * 1000)
+                        fwd_f = await client.fetch_funding_rates(
+                            symbol=symbol,
+                            since=last_f_ms + 1,
+                            limit=funding_limit,
                         )
-                        if not existing_funding.empty:
-                            since_funding = (
-                                int(existing_funding["timestamp"].iloc[-1].timestamp() * 1000) + 1
+                        path, count = upsert_funding_rates(
+                            fwd_f,
+                            data_dir=settings.data_dir,
+                            exchange_id=settings.exchange_id,
+                            symbol=symbol,
+                        )
+                        # 2. Backward backfill for deeper historical funding rates.
+                        if count < funding_limit:
+                            merged_f = load_funding_rates(
+                                settings.data_dir, settings.exchange_id, symbol
                             )
+                            first_f_ms = int(merged_f["timestamp"].iloc[0].timestamp() * 1000)
+                            needed_f = funding_limit - len(merged_f)
+                            bwd_f = await client.fetch_funding_rates(
+                                symbol=symbol,
+                                limit=needed_f,
+                                before_ts_ms=first_f_ms,
+                            )
+                            if not bwd_f.empty:
+                                path, _ = upsert_funding_rates(
+                                    bwd_f,
+                                    data_dir=settings.data_dir,
+                                    exchange_id=settings.exchange_id,
+                                    symbol=symbol,
+                                )
+                    else:
+                        funding_df = await client.fetch_funding_rates(
+                            symbol=symbol,
+                            since=None,
+                            limit=funding_limit,
+                        )
+                        path, _ = upsert_funding_rates(
+                            funding_df,
+                            data_dir=settings.data_dir,
+                            exchange_id=settings.exchange_id,
+                            symbol=symbol,
+                        )
 
-                    funding_df = await client.fetch_funding_rates(
-                        symbol=symbol,
-                        since=since_funding,
-                        limit=settings.exchange_options.funding_max_records,
-                    )
-                    path, count = upsert_funding_rates(
-                        funding_df,
-                        data_dir=settings.data_dir,
-                        exchange_id=settings.exchange_id,
-                        symbol=symbol,
-                    )
                     stored_funding = load_funding_rates(
                         settings.data_dir, settings.exchange_id, symbol
                     )
-                    first_ts = (
-                        stored_funding["timestamp"].iloc[0].strftime("%Y-%m-%d %H:%M UTC")
-                        if not stored_funding.empty
-                        else None
-                    )
-                    last_ts = (
-                        stored_funding["timestamp"].iloc[-1].strftime("%Y-%m-%d %H:%M UTC")
-                        if not stored_funding.empty
-                        else None
-                    )
+                    f_report = validate_funding_dataframe(stored_funding)
                     funding_results.append(
-                        FundingFetchResult(
-                            symbol=symbol,
-                            path=path,
-                            record_count=count,
-                            first_timestamp=first_ts,
-                            last_timestamp=last_ts,
-                        )
+                        FundingFetchResult(symbol=symbol, path=path, report=f_report)
                     )
                 except Exception as exc:
                     logger.exception("Failed fetching funding rates for %s", symbol)
@@ -182,7 +266,7 @@ async def fetch_all_history(
                         FundingFetchResult(
                             symbol=symbol,
                             path=None,
-                            record_count=0,
+                            report=None,
                             error=str(exc),
                         )
                     )
@@ -197,7 +281,7 @@ def _print_summary(
 ) -> None:
     print(f"\n=== Historical OHLCV Summary ({exchange_id.upper()}) ===")
     header = (
-        f"{'Symbol':<15} {'TF':<5} {'Bars':>6} {'First UTC':<21} {'Last UTC':<21} "
+        f"{'Symbol':<15} {'TF':<5} {'Bars':>7} {'First UTC':<21} {'Last UTC':<21} "
         f"{'Gaps':>5} {'Dups':>5}  Status"
     )
     print(header)
@@ -206,17 +290,21 @@ def _print_summary(
     for res in ohlcv_results:
         if res.error is not None or res.report is None:
             print(
-                f"{res.symbol:<15} {res.timeframe:<5} {'0':>6} {'-':<21} {'-':<21} "
+                f"{res.symbol:<15} {res.timeframe:<5} {'0':>7} {'-':<21} {'-':<21} "
                 f"{'-':>5} {'-':>5}  ERROR: {res.error}"
             )
             continue
 
         rep = res.report
         first_str = (
-            rep.first_timestamp.strftime("%Y-%m-%d %H:%M UTC") if rep.first_timestamp is not None else "-"
+            rep.first_timestamp.strftime("%Y-%m-%d %H:%M UTC")
+            if rep.first_timestamp is not None
+            else "-"
         )
         last_str = (
-            rep.last_timestamp.strftime("%Y-%m-%d %H:%M UTC") if rep.last_timestamp is not None else "-"
+            rep.last_timestamp.strftime("%Y-%m-%d %H:%M UTC")
+            if rep.last_timestamp is not None
+            else "-"
         )
         if rep.is_valid:
             if rep.row_count < res.target_bars:
@@ -227,22 +315,40 @@ def _print_summary(
             status = "INVALID: " + "; ".join(rep.errors)
 
         print(
-            f"{res.symbol:<15} {res.timeframe:<5} {rep.row_count:>6} {first_str:<21} "
+            f"{res.symbol:<15} {res.timeframe:<5} {rep.row_count:>7} {first_str:<21} "
             f"{last_str:<21} {len(rep.gaps):>5} {rep.duplicate_count:>5}  {status}"
         )
 
     if funding_results:
         print(f"\n=== Funding Rate History Summary ({exchange_id.upper()}) ===")
-        f_header = f"{'Symbol':<15} {'Rows':>6} {'First UTC':<21} {'Last UTC':<21}  Status"
+        f_header = (
+            f"{'Symbol':<15} {'Rows':>7} {'First UTC':<21} {'Last UTC':<21} "
+            f"{'Gaps':>5} {'Dups':>5}  Status"
+        )
         print(f_header)
         print("-" * len(f_header))
         for fres in funding_results:
-            if fres.error:
-                print(f"{fres.symbol:<15} {'0':>6} {'-':<21} {'-':<21}  ERROR: {fres.error}")
-            else:
+            if fres.error or fres.report is None:
                 print(
-                    f"{fres.symbol:<15} {fres.record_count:>6} "
-                    f"{(fres.first_timestamp or '-'):<21} {(fres.last_timestamp or '-'):<21}  OK"
+                    f"{fres.symbol:<15} {'0':>7} {'-':<21} {'-':<21} "
+                    f"{'-':>5} {'-':>5}  ERROR: {fres.error}"
+                )
+            else:
+                frep = fres.report
+                first_str = (
+                    frep.first_timestamp.strftime("%Y-%m-%d %H:%M UTC")
+                    if frep.first_timestamp is not None
+                    else "-"
+                )
+                last_str = (
+                    frep.last_timestamp.strftime("%Y-%m-%d %H:%M UTC")
+                    if frep.last_timestamp is not None
+                    else "-"
+                )
+                status = "OK" if frep.is_valid else "INVALID: " + "; ".join(frep.errors)
+                print(
+                    f"{fres.symbol:<15} {frep.row_count:>7} {first_str:<21} "
+                    f"{last_str:<21} {len(frep.gaps):>5} {frep.duplicate_count:>5}  {status}"
                 )
 
 
@@ -272,7 +378,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--bars",
         type=int,
         default=None,
-        help="Target closed candles per timeframe (default: warmup_bars from config).",
+        help="Explicit target closed candles per timeframe (overrides warmup/extended config).",
+    )
+    parser.add_argument(
+        "--extended",
+        action="store_true",
+        help="Use per-timeframe extended targets from history_target_bars in config.",
     )
     parser.add_argument(
         "--no-funding",
@@ -282,7 +393,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--incremental",
         action="store_true",
-        help="Fetch only new candles since the last stored timestamp when history already exists.",
+        help="Bi-directional incremental sync (forward catch-up + backward backfill if shorter than target).",
     )
     parser.add_argument(
         "--verbose",
@@ -306,6 +417,7 @@ def main(argv: list[str] | None = None) -> int:
             symbols=args.symbols,
             timeframes=args.timeframes,
             target_bars=args.bars,
+            extended=args.extended,
             fetch_funding=not args.no_funding,
             incremental=args.incremental,
         )
@@ -314,7 +426,7 @@ def main(argv: list[str] | None = None) -> int:
     _print_summary(settings.exchange_id, ohlcv_results, funding_results)
 
     has_ohlcv_failure = any(not r.ok for r in ohlcv_results)
-    has_funding_failure = any(f.error is not None for f in funding_results)
+    has_funding_failure = any(not f.ok for f in funding_results)
     return 1 if (has_ohlcv_failure or has_funding_failure) else 0
 
 
