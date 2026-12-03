@@ -1,8 +1,8 @@
 # Project Specification: AI-Powered Crypto Futures Signal & Analysis Bot
 
-**Version:** 0.1 (Phase 1 Ready — Strategy Draft from Walkthrough Part 1)
+**Version:** 0.2 (Phase 1 Complete — Phase 2 Strategy Finalized)
 
-**Status:** Active Development — **Current Phase: Phase 1 (Foundation & Data Parity)**
+**Status:** Active Development — **Current Phase: Phase 2 (Strategy Engine, Causal Structure & MTF Alignment)**
 
 **Execution Mode:** Analysis, Backtesting & Paper Trading Only (**NO LIVE EXECUTION IN V1**)
 
@@ -206,64 +206,98 @@ crypto-trading-bot/
 
    * If history has fewer than `200` bars (e.g., `1w` on newer perpetual listings), `ema_200` must remain `NaN` cleanly without crashing, while `band_upper`/`band_lower` still compute once at least `34` bars exist.
 
-## 5. Trading Strategy Specification (Draft v0.1 — Extracted from Part 1)
+## 5. Phase 2 Specification: Strategy Engine, Causal Structure & MTF Alignment
 
-*Note: Strategy rules will be finalized after Walkthrough Part 2 (veto rules, skipped setups, and exact exit rules) before Phase 2 coding begins. Start with orthogonal core inputs (`MWhalekiller V2`, `ATR_14`, `RVOL`, causal swings/S&R) to avoid indicator bloat and overfitting.*
+### 5.1 Strict Causality & Anti-Look-Ahead Invariants
 
-### Entry Setups (Deterministic Candidates)
+1. **Closed-Candle Confirmation:** `POTENTIAL`, `CONFIRMED`, and `INVALIDATED` transitions evaluate strictly on closed bars (`is_closed == True`). Intrabar evaluations may only emit `EARLY_WARNING`.
+2. **MTF Alignment Rule:** Every higher-timeframe (HTF) indicator or structure value joined onto a lower-timeframe (LTF) bar MUST satisfy:
+   `htf_bar_close_time <= ltf_bar_close_time`
+   (using `pd.merge_asof(..., direction="backward")` on candle close timestamps, NEVER open timestamps without adding timeframe duration).
+3. **Causal Swing Detection & S/R Zone Hygiene (Local Tops / Bottoms):**
+   * A pivot high/low at index `i` (window `left=L, right=R`, default `L=3, R=3`) is ONLY known and visible to the strategy at index `i + R` (after the `R`-th confirmation bar closes).
+   * Horizontal S/R zones are formed by clustering causal pivots within a tolerance of `0.35 * ATR_14` on `1h`, `4h`, and `1d`.
+   * **Causal Recency Limit (`sr_max_age_bars`):** Zones expire causally relative to `as_of_time_utc` based on `last_touch_time_utc` (`confirmed_time_utc` for 1-touch zones): max `200` bars on `1h` (~8.3d), `180` bars on `4h` (~30d), and `180` bars on `1d` (~6m).
+   * **Causal Breach Decay (`sr_max_zone_breaches = 3`):** Counting strictly on closed bars `<= as_of_time_utc`, each clean close transition across `[price_low, price_high]` (from `< price_low` to `> price_high` or vice versa) increments `breach_count`. Once `breach_count >= 3`, the zone becomes inactive.
 
-All setups prohibit chasing extended impulse candles far from the band.
+### 5.2 Per-Timeframe Volatility, Chop & Band-Width Diagnostics
 
-1. **Setup A — Trend Pullback & Double Retest (`15m` Primary)**
+Computed causally on every evaluated timeframe (`5m`, `15m`, `1h`, `4h`, `1d`):
 
-   * **Precondition:** Price trend aligned with band slope and `ema_200` (`close > band_upper` for Long; `close < band_lower` for Short).
+* `atr_14`: Wilder/RMA ATR(14) on closed OHLC (`ta.tr(true)`, i.e. `high - low` on bar 0).
+* `rvol_20`: `volume / SMA(volume, 20)`.
+* `band_width_atr = (band_upper - band_lower) / atr_14`.
+* **`min_band_width_atr_setup_a = 0.15` (Band Pinch Filter):** Blocks Setup A (`A_SINGLE` and `A_DOUBLE`) when `band_width_atr < 0.15` (band compressed ahead of a cross; wait for Setup B).
+* **`wide_band_caution`** (`bool`): `True` if `band_width_atr > 1.35` (configurable). Signals are tagged with a caution warning, apply a `0.5x` risk multiplier, and require strict `net_rr_tp1 >= 1.5` and `net_rr_tp2 >= 2.5`.
+* **Chop / Cleanliness Filter (`is_choppy`):** Evaluated over rolling window `W = 20` closed bars:
+  * `in_band_ratio`: fraction of bars whose close lies inside `[band_lower, band_upper]`.
+  * `band_flip_count`: number of close transitions between `> band_upper` and `< band_lower` (ignoring in-band bars until a close exits on the opposite side).
+  * `band_slope_atr`: `abs(band_mid[t] - band_mid[t - 5]) / atr_14`.
+  * **`is_choppy = True`** if `in_band_ratio >= 0.45` OR `band_flip_count >= 4` OR (`band_slope_atr < 0.25` and `in_band_ratio >= 0.30`).
+  * **Rule:** Never generate entries on a timeframe where `is_choppy == True`; dynamically evaluate cleaner timeframes (`15m`, `1h`, `4h`).
 
-   * **Single Retest:** Closed candle penetrates/touches `[band_lower, band_upper]` and closes back outside in trend direction with rejection wick (`wick_ratio >= [TBD, default 0.40]`).
+### 5.3 Fractal Entry Setups (Evaluated on `15m`, `1h`, `4h`; plus conditional `5m`)
 
-   * **Double Retest (A+ Priority):** Touch 1 -> bounce away by at least `[TBD, default 0.5] * ATR_14` -> Touch 2 into band without closing through the opposite band edge -> confirmation close in trend direction.
+Let `direction` be `LONG` (`band_state == +1` or bullish break) or `SHORT` (`band_state == -1` or bearish break).
 
-2. **Setup B — Break & Retest with Fakeout Filter (`15m` Primary)**
+* **Universal Confirmation Candle Quality (`counter_color_wick_ratio_min = 0.45`):** Across all setups (`A_SINGLE`, `A_DOUBLE`, `B_BREAK_RETEST`, `C_5M_FALLBACK`), the confirmation candle MUST satisfy:
+  * `LONG`: bullish body (`close > open`) OR strong lower rejection wick (`lower_wick / candle_range >= 0.45` with `candle_range > 0`).
+  * `SHORT`: bearish body (`close < open`) OR strong upper rejection wick (`upper_wick / candle_range >= 0.45` with `candle_range > 0`).
+* **Signal Cooldown (`signal_cooldown_bars = 3`):** After a `CONFIRMED` signal at bar `i` for `(symbol, entry_tf, direction)`, suppress new `CONFIRMED` signals for that same `(symbol, entry_tf, direction)` for the next `3` bars (next eligible bar is `i + 4`).
 
-   * **Step 1 (Break):** Candle closes decisively across the full band (`close < band_lower` for Short / `close > band_upper` for Long). **Do not enter on Step 1.**
+1. **Setup A — Trend Pullback & Double Retest (`15m`, `1h`, `4h`):**
+   * **Precondition:** Not choppy; `band_width_atr >= 0.15` (not pinched); trend aligned with `band_state`; no V-shape whipsaw (prior 3 bars did not close through opposite band edge).
+   * **Single Retest (`tier = STANDARD`):** Closed bar touches/wicks into `[band_lower, band_upper]` and closes back outside in trend direction (`close > band_upper` for Long; `close < band_lower` for Short) with rejection wick ratio `>= 0.35` (or bullish/bearish engulfing body close away from band) and valid confirmation candle quality.
+   * **Double Retest (`tier = A_PLUS`):** Touch #1 -> bounce away by `>= 0.40 * atr_14` -> Touch #2 into band within `2..12` bars without closing through opposite band edge -> confirmation close in trend direction with valid confirmation candle quality.
 
-   * **Step 2 (Retest):** Price pulls back to touch the broken band from the new side without reclaiming the opposite band edge.
+2. **Setup B — Break & Retest with Fakeout Filter (`15m`, `1h`, `4h`):**
+   * **Step 1 (Break):** Closed bar breaks fully across band (`close > band_upper` from below for Long; `close < band_lower` from above for Short). **NO ENTRY on Step 1.**
+   * **Step 2 (Retest):** Within `1..10` bars, price pulls back to touch the broken band from the new side without closing back through the opposite band edge.
+   * **Step 3 (Confirmation):** Closed bar rejects away from the band in breakout direction (closes beyond Step 2 extreme or prints rejection close with `rvol_20 >= 1.1`) and satisfies confirmation candle quality.
 
-   * **Step 3 (Confirmation):** Closed candle breaks past the Step 1 extreme (or prints a strong rejection close away from the band with `RVOL >= [TBD, default 1.2]`).
+3. **Setup C — Impulsive Move `5m` Fallback (`tier = SEMI_RISKY`, `risk_multiplier = 0.5`):**
+   * **Strict Activation Gate:** ONLY active when the latest closed `15m` bar broke decisively away from the `15m` band (`distance_to_15m_band > 1.2 * atr_14_15m`) with no `15m` retest available.
+   * **Trigger:** On `5m` (`is_choppy == False`), price MUST physically pull back and touch `[band_lower_5m, band_upper_5m]` and close back in impulse direction without breaching opposite `5m` band edge, satisfying confirmation candle quality. Bounces that do not touch the `5m` band are ignored (fakeout filter).
 
-3. **Setup C — Impulsive Move `5m` Fallback (Momentum Continuation)**
+### 5.4 Hard Veto Rules (Deterministic Rejection -> `NO TRADE`)
 
-   * **Trigger Condition:** `15m` breaks decisively through the `15m` band with distance from band exceeding `[TBD, default 1.0] * ATR_14` (moving too fast for a `15m` retest).
+A candidate setup is immediately rejected if ANY condition holds:
 
-   * **Execution:** Drop to `5m`; wait for one or more touches/rejections against the `5m` band without closing back across the opposite edge of the `5m` band.
+1. **HTF Band Ceiling / Floor Trap:** For a Long on LTF (`5m`/`15m`), if `1h` or `4h` `band_lower` sits overhead within `< 1.5 * sl_distance` (i.e. insufficient room before hitting opposing HTF band resistance). Symmetrical for Shorts against HTF `band_upper` support.
+2. **Local Top / Bottom & Target Obstruction (`OBSTRUCTION_RR`):** After round-trip taker fees + slippage (`default: 0.12%` round-trip estimate, `net_rr = (tp_distance_pct - c) / (sl_distance_pct + c)`):
+   * Distance to nearest active `TP1` obstacle leaves `net_rr_tp1 < 1.5` (never clamp `TP1` past a nearer obstacle), **OR**
+   * Distance to `TP2` leaves `net_rr_tp2 < 2.0` (tightened to `net_rr_tp2 < 2.5` when `wide_band_caution == True`).
+3. **Anti-Chasing / Overextension:** Entry close distance from entry-TF band edge exceeds `1.0 * atr_14`.
+4. **Countertrend Lock Ladder (v1 Default):** When `allow_countertrend = False`:
+   * Reject `5m` (`Setup C`) entries opposing a clean (`1h_is_choppy == False`) `1h` band trend.
+   * Reject `15m` entries opposing a clean (`4h_is_choppy == False`) `4h` band trend.
+   * Reject `1h` and `4h` entries opposing a clean (`1d_is_choppy == False`) `1d` band trend.
+5. **Minimum SL Floor:** Reject if `sl_distance_pct < 0.35%` (`5m`/`15m`) or `< 0.50%` (`1h`/`4h`) to prevent fee-drag distortion.
 
-   * **1m Chart Exclusion:** Do not stream `1m` candles for momentum judgment; quantify impulse strength objectively on `5m`/`15m` via `RVOL` and candle body-to-range ratio.
+### 5.5 Deterministic Risk, SL, TP & Trade Management
 
-### Multi-Timeframe (MTF) Hierarchy & Scoring
+* **Stop-Loss (`sl_price`):**
+  * Long: `min(band_lower - 0.30 * atr_14, retest_swing_low - 0.15 * atr_14)`
+  * Short: `max(band_upper + 0.30 * atr_14, retest_swing_high + 0.15 * atr_14)`
+* **Position Sizing (Fixed Fractional Risk):**
+  * Base `risk_per_trade_pct = 0.01` (`1.0%` of equity); multiplied by `0.5` for Setup C (`SEMI_RISKY`) and multiplied by `0.5` for `wide_band_caution == True` (**stacked**: `0.25%` when both apply simultaneously).
+  * `notional_usd = (equity * effective_risk_pct) / (sl_distance_pct + est_round_trip_cost_pct)`
+  * Hard max notional leverage cap (`max_leverage = 10.0` in v1 config, deterministic).
+* **Take-Profit & Exit Structure (by `entry_tf`):**
+  * For `5m` / `15m`:
+    * `TP1` obstacles: unbroken `entry_tf` swings + opposing `1h` band + active `1h_sr_zone` + active `4h_sr_zone` (fallback `1.5R` net ONLY if clear; requires `net_rr_tp1 >= 1.5`).
+    * `TP2` targets (strictly beyond `TP1`): opposing `4h` band + active `4h_sr_zone` + active `1d_sr_zone`, or fallback `3.0R` net (requires `net_rr_tp2 >= 2.0`, or `>= 2.5` when `wide_band_caution == True`).
+  * For `1h` / `4h`:
+    * `TP1` obstacles: unbroken `entry_tf` swings + next opposing HTF band (`4h` for `1h`, `1d` for `4h`) + active `1h_sr_zone` (for `1h` only) + active `4h_sr_zone` + active `1d_sr_zone` (fallback `1.5R` net ONLY if clear; requires `net_rr_tp1 >= 1.5`).
+    * `TP2` targets (strictly beyond `TP1`): next opposing HTF band + active `4h_sr_zone` + active `1d_sr_zone`, or fallback `3.0R` net (requires `net_rr_tp2 >= 2.0`, or `>= 2.5` when `wide_band_caution == True`).
+  * **Band-Trailing / Early Invalidation:** If a closed candle on the entry timeframe closes strictly through the opposite side of the entry band, emit `INVALIDATED` / early exit.
 
-Each timeframe outputs a directional state $S_{\text{tf}} \in \{-1, 0, +1\}$ combined into a weighted score in $[-100, +100]$:
+### 5.6 Signal Output Schema & State Machine
 
-| Timeframe | Role | Initial Weight | Function | 
-| ----- | ----- | ----- | ----- | 
-| `1w` | Macro Bias | 10% | Macro S/R flip zones & liquidity clusters | 
-| `1d` | Primary Trend | 20% | Dominant trend, local tops/bottoms S/R zones, macro band overlap | 
-| `4h` | Intermediate Confirmation | 30% | Active trend alignment & secondary dynamic TP magnet (`TP2`) | 
-| `1h` | Setup Anchor & Confluence | 25% | High-conviction break/retest confluence & primary dynamic TP (`TP1`) | 
-| `15m` | Execution Trigger | 15% | Primary band retest / break-and-retest execution | 
-| `5m` | Fast-Move Fallback | Gate Only | Used strictly for Setup C when `15m` moves too fast | 
+Every evaluated setup emits a strictly typed Pydantic `TradeSignal`:
 
-* **Macro Confluence Bonus:** Overlap between a causal `1d`/`1w` horizontal S/R flip zone and the `1d` or `4h` MWhalekiller band marks a high-priority reaction zone.
-
-* **Countertrend Policy:** Countertrend setups are not automatically rejected, but require stricter gates: location at a confirmed `4h`/`1d` S/R extreme or liquidity sweep, lower-TF Change of Character (`CHoCH`), higher minimum R:R ($\ge 3.0$), and halved risk size ($0.5\times$).
-
-### Open Items / TBD (Pending Part 2 Video)
-
-* Explicit **veto rules** from skipped/bad setups (chop filters, news/volatility spikes, band compression limits).
-
-* Exact **take-profit scaling** (`TP1` partial percentage and breakeven SL trigger).
-
-* Exact **time-stop / early-close rule** when price drifts back into the band without hitting hard SL.
-
-* Cross-market macro overlays (SPX / Gold) are deferred until after Phase 3 proves standalone crypto edge.
+* **States:** `EARLY_WARNING` (intrabar touch only), `POTENTIAL` (Touch #1 or Break detected), `CONFIRMED` (closed-candle entry passed all vetos), `INVALIDATED` (band breach or setup timeout).
+* **Fields:** `signal_id`, `timestamp_utc`, `symbol`, `entry_tf`, `setup_type` (`A_SINGLE`, `A_DOUBLE`, `B_BREAK_RETEST`, `C_5M_FALLBACK`), `direction` (`LONG`/`SHORT`), `tier` (`A_PLUS`, `STANDARD`, `SEMI_RISKY`), `state`, `entry_price`, `sl_price`, `tp1_price`, `tp2_price`, `net_rr_tp1`, `net_rr_tp2`, `effective_risk_pct`, `wide_band_caution`, `htf_confluence_score` (`0..100`), `veto_reasons` (`list[str]`), `metadata` (band widths, chop flags, nearby S/R levels).
 
 ## 6. AI Validation Engine (Phase 4)
 
@@ -293,34 +327,34 @@ Each timeframe outputs a directional state $S_{\text{tf}} \in \{-1, 0, +1\}$ com
 
 All sizing and limits are deterministic and cannot be bypassed by AI output:
 
-* **Stop-Loss Placement:** Beyond the opposite edge of the entry-timeframe band (or retest swing extreme) plus a volatility buffer ($0.25$ to $0.35 \times \text{ATR}_{14}$) to reduce wick stop-outs.
+* **Stop-Loss Placement:** Per Section 5.5 — beyond the opposite edge of the entry-timeframe band (`0.30 * ATR_14` buffer) or retest swing extreme (`0.15 * ATR_14` buffer) to reduce wick stop-outs.
 
-* **Minimum Viability Filter:** Reject any setup where net Risk/Reward after round-trip taker fees and slippage is $< 2.0$, or where an opposing `1h` band or `1d` S/R zone blocks clear room to target.
+* **Minimum Viability Filter:** Reject any setup where after round-trip taker fees and slippage (`default: 0.12%`) `net_rr_tp1 < 1.5` (to nearest opposing local top/bottom or opposing `1h` band) OR `net_rr_tp2 < 2.0` (`< 2.5` when `wide_band_caution == True`), or where an opposing HTF band/S&R zone blocks clear room to target.
 
 * **Position Sizing Formula:**
   
 
   $$
-  \text{RiskAmount} = \text{Equity} \times \text{RiskPct}, \quad \text{Qty} = \frac{\text{RiskAmount}}{\vert{}\text{Entry} - \text{SL}\vert{} + \text{EstFeesAndSlippage}}
+  \text{NotionalUSD} = \frac{\text{Equity} \times \text{EffectiveRiskPct}}{\text{SLDistancePct} + \text{EstRoundTripCostPct}}
   $$
 
 * **Hard Guardrails (Configurable in YAML):**
 
-  * Risk per trade: `[TBD, default 0.5%-1.0%]`
+  * Base risk per trade: `1.0%` (`0.01` of equity); `0.5x` for `SEMI_RISKY` (Setup C) and `0.5x` for `wide_band_caution == True` (stacked to `0.25%` when both apply simultaneously)
 
-  * Max daily loss circuit breaker: `[TBD, default 3.0%]`
+  * Max daily loss circuit breaker: `3.0%` (configurable in YAML)
 
   * Max concurrent positions & max per-asset exposure
 
-  * Hard effective leverage cap (e.g., $\le 3\times$ to $5\times$)
+  * Hard max notional leverage cap: `10.0x` in v1 config (deterministic, configurable in YAML)
 
   * Cooldown period after consecutive losses + manual emergency shutdown flag
 
 ## 8. Signal Lifecycle & Telegram Notifications
 
-Every candidate setup receives a deterministic `setup_id` (e.g., `BTCUSDT_15M_LONG_20261126T1200`) governed by a finite state machine to eliminate duplicate alert spam:
+Every candidate setup receives a deterministic `signal_id` (e.g., `BTCUSDT_15M_LONG_20261126T1200`) governed by a finite state machine to eliminate duplicate alert spam:
 
-`EARLY_WARNING` -> `POTENTIAL_SETUP` -> `CONFIRMED` -> (`INVALIDATED` | `CLOSED`)
+`EARLY_WARNING` -> `POTENTIAL` -> `CONFIRMED` -> (`INVALIDATED` | `CLOSED`)
 
 Telegram dispatches only on state transitions and scheduled performance summaries, including asset, direction, current price, entry zone, SL, TP levels, net R:R, MTF alignment summary, AI verdict, and objective invalidation level.
 
@@ -338,7 +372,7 @@ Telegram dispatches only on state transitions and scheduled performance summarie
 
 Work strictly one phase at a time. Never advance until the current phase's exit gate is verified.
 
-### PHASE 1 — Foundation, Market Data & TV Parity *(CURRENT PHASE)*
+### PHASE 1 — Foundation, Market Data & TV Parity *(COMPLETED — commit 559a0dc)*
 
 * **Scope:**
 
@@ -364,9 +398,9 @@ Work strictly one phase at a time. Never advance until the current phase's exit 
 
   * Numeric parity against an exported TradingView CSV (same exchange & perp contract) shows relative error `< 0.01%` (`< 1e-4`) on `ema_34`, `sma_21`, and `ema_200` after warmup.
 
-### PHASE 2 — Strategy, Causal Structure & MTF Engine
+### PHASE 2 — Strategy, Causal Structure & MTF Engine *(CURRENT PHASE)*
 
-* Finalize veto & exit rules from Part 2; implement causal swings, BOS/CHoCH, S/R zones, MTF scoring, and Setups A/B/C state machine.
+* Implement causal swings, S/R zones, volatility/chop diagnostics, close-time MTF alignment & confluence scoring, deterministic risk calculator, and Setups A/B/C state machine with all 5 hard vetos.
 
 * **Exit Gate:** Zero look-ahead unit tests pass; visual spot-check on 20+ Plotly charts matches manual chart analysis.
 

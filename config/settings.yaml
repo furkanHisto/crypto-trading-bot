@@ -1,5 +1,5 @@
-# Crypto Trading Bot — Phase 1 Configuration
-# Exchange-agnostic USDT Perpetual Futures market data configuration.
+# Crypto Trading Bot — Configuration (Phase 1 & Phase 2)
+# Exchange-agnostic USDT Perpetual Futures market data, strategy & risk configuration.
 # Change `exchange_id` (e.g., okx, bybit, krakenfutures, hyperliquid, binanceusdm)
 # without modifying any Python code.
 
@@ -35,3 +35,60 @@ exchange_options:
   ohlcv_batch_limit: 100
   funding_batch_limit: 100
   funding_max_records: 1000
+
+strategy:
+  atr_period: 14
+  rvol_period: 20
+  wide_band_atr_threshold: 1.35
+  min_band_width_atr_setup_a: 0.15
+  chop_window: 20
+  chop_in_band_ratio: 0.45
+  chop_flip_count: 4
+  chop_slope_lookback: 5
+  chop_slope_atr_min: 0.25
+  chop_slope_in_band_ratio: 0.30
+  pivot_left: 3
+  pivot_right: 3
+  sr_cluster_atr_tolerance: 0.35
+  sr_max_zone_breaches: 3
+  sr_max_age_bars:
+    1h: 200
+    4h: 180
+    1d: 180
+  sr_timeframes:
+    - 1h
+    - 4h
+    - 1d
+  entry_timeframes:
+    - 15m
+    - 1h
+    - 4h
+  counter_color_wick_ratio_min: 0.45
+  signal_cooldown_bars: 3
+  setup_a_whipsaw_lookback: 3
+  setup_a_wick_ratio_min: 0.35
+  setup_a_double_bounce_atr: 0.40
+  setup_a_double_min_bars: 2
+  setup_a_double_max_bars: 12
+  setup_b_retest_min_bars: 1
+  setup_b_retest_max_bars: 10
+  setup_b_rvol_min: 1.10
+  setup_c_15m_extension_atr: 1.20
+  anti_chase_max_atr: 1.00
+  htf_band_trap_sl_multiple: 1.50
+  allow_countertrend: false
+
+risk:
+  risk_per_trade_pct: 0.01
+  reduced_risk_multiplier: 0.50
+  sl_band_atr_buffer: 0.30
+  sl_swing_atr_buffer: 0.15
+  min_sl_pct_ltf: 0.0035
+  min_sl_pct_htf: 0.0050
+  est_round_trip_cost_pct: 0.0012
+  min_net_rr_tp1: 1.50
+  min_net_rr_tp2: 2.00
+  wide_band_min_net_rr_tp2: 2.50
+  tp2_fallback_r: 3.00
+  max_leverage: 10.0
+  default_equity_usd: 10000.0

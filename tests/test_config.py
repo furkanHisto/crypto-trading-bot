@@ -1,4 +1,4 @@
-"""Unit tests for Pydantic v2 config loader and timeframe helpers."""
+"""Unit tests for Pydantic v2 config loader, StrategyConfig, RiskConfig, and timeframe helpers."""
 
 from __future__ import annotations
 
@@ -8,7 +8,13 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from src.config import load_settings, timeframe_to_ms, timeframe_to_timedelta
+from src.config import (
+    RiskConfig,
+    StrategyConfig,
+    load_settings,
+    timeframe_to_ms,
+    timeframe_to_timedelta,
+)
 
 
 def test_load_default_settings_yaml() -> None:
@@ -18,6 +24,34 @@ def test_load_default_settings_yaml() -> None:
     assert settings.timeframes == ["5m", "15m", "1h", "4h", "1d", "1w"]
     assert settings.warmup_bars >= 1_000
     assert settings.data_dir == Path("data/parquet")
+
+    # Phase 2 StrategyConfig defaults loaded from YAML
+    assert settings.strategy.atr_period == 14
+    assert settings.strategy.rvol_period == 20
+    assert settings.strategy.wide_band_atr_threshold == 1.35
+    assert settings.strategy.min_band_width_atr_setup_a == 0.15
+    assert settings.strategy.pivot_left == 3
+    assert settings.strategy.pivot_right == 3
+    assert settings.strategy.sr_cluster_atr_tolerance == 0.35
+    assert settings.strategy.sr_max_zone_breaches == 3
+    assert settings.strategy.sr_max_age_bars == {"1h": 200, "4h": 180, "1d": 180}
+    assert settings.strategy.counter_color_wick_ratio_min == 0.45
+    assert settings.strategy.signal_cooldown_bars == 3
+    assert settings.strategy.setup_a_double_max_bars == 12
+    assert settings.strategy.allow_countertrend is False
+
+    # Phase 2 RiskConfig defaults loaded from YAML
+    assert settings.risk.risk_per_trade_pct == 0.01
+    assert settings.risk.reduced_risk_multiplier == 0.50
+    assert settings.risk.min_net_rr_tp1 == 1.50
+    assert settings.risk.min_net_rr_tp2 == 2.00
+    assert settings.risk.wide_band_min_net_rr_tp2 == 2.50
+    assert settings.risk.est_round_trip_cost_pct == 0.0012
+    assert settings.risk.max_leverage == 10.0
+    assert settings.risk.min_sl_pct_for_timeframe("5m") == 0.0035
+    assert settings.risk.min_sl_pct_for_timeframe("15m") == 0.0035
+    assert settings.risk.min_sl_pct_for_timeframe("1h") == 0.0050
+    assert settings.risk.min_sl_pct_for_timeframe("4h") == 0.0050
 
 
 def test_timeframe_conversions() -> None:
@@ -41,3 +75,9 @@ def test_invalid_config_rejected(tmp_path: Path) -> None:
     )
     with pytest.raises(ValidationError):
         load_settings(bad_yaml, env_path=None)
+
+    with pytest.raises(ValidationError):
+        RiskConfig(min_net_rr_tp1=2.5, min_net_rr_tp2=2.0)
+
+    with pytest.raises(ValidationError):
+        StrategyConfig(setup_a_double_min_bars=10, setup_a_double_max_bars=5)

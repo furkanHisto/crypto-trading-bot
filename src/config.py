@@ -8,7 +8,7 @@ from pathlib import Path
 
 import yaml
 from dotenv import load_dotenv
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 _TIMEFRAME_PATTERN = re.compile(r"^([1-9]\d*)([mhdw])$")
 _UNIT_SECONDS: dict[str, int] = {
@@ -50,8 +50,122 @@ class ExchangeOptions(BaseModel):
     funding_max_records: int = Field(default=1_000, ge=1)
 
 
+class StrategyConfig(BaseModel):
+    """Phase 2 deterministic strategy, causal structure, and filter thresholds."""
+
+    atr_period: int = Field(default=14, ge=2)
+    rvol_period: int = Field(default=20, ge=2)
+    wide_band_atr_threshold: float = Field(default=1.35, gt=0.0)
+    min_band_width_atr_setup_a: float = Field(default=0.15, ge=0.0)
+
+    # Rolling chop / cleanliness diagnostics
+    chop_window: int = Field(default=20, ge=5)
+    chop_in_band_ratio: float = Field(default=0.45, gt=0.0, le=1.0)
+    chop_flip_count: int = Field(default=4, ge=1)
+    chop_slope_lookback: int = Field(default=5, ge=1)
+    chop_slope_atr_min: float = Field(default=0.25, ge=0.0)
+    chop_slope_in_band_ratio: float = Field(default=0.30, gt=0.0, le=1.0)
+
+    # Causal swing detection & S/R zone clustering + hygiene
+    pivot_left: int = Field(default=3, ge=1)
+    pivot_right: int = Field(default=3, ge=1)
+    sr_cluster_atr_tolerance: float = Field(default=0.35, gt=0.0)
+    sr_max_zone_breaches: int = Field(default=3, ge=1)
+    sr_max_age_bars: dict[str, int] = Field(
+        default_factory=lambda: {"1h": 200, "4h": 180, "1d": 180}
+    )
+    sr_timeframes: list[str] = Field(default_factory=lambda: ["1h", "4h", "1d"])
+    entry_timeframes: list[str] = Field(default_factory=lambda: ["15m", "1h", "4h"])
+
+    # Confirmation candle quality, cooldown & Setup A / B / C thresholds
+    counter_color_wick_ratio_min: float = Field(default=0.45, gt=0.0, le=1.0)
+    signal_cooldown_bars: int = Field(default=3, ge=0)
+    setup_a_whipsaw_lookback: int = Field(default=3, ge=1)
+    setup_a_wick_ratio_min: float = Field(default=0.35, ge=0.0, le=1.0)
+    setup_a_double_bounce_atr: float = Field(default=0.40, gt=0.0)
+    setup_a_double_min_bars: int = Field(default=2, ge=1)
+    setup_a_double_max_bars: int = Field(default=12, ge=2)
+    setup_b_retest_min_bars: int = Field(default=1, ge=1)
+    setup_b_retest_max_bars: int = Field(default=10, ge=1)
+    setup_b_rvol_min: float = Field(default=1.10, gt=0.0)
+    setup_c_15m_extension_atr: float = Field(default=1.20, gt=0.0)
+
+    # Veto thresholds
+    anti_chase_max_atr: float = Field(default=1.00, gt=0.0)
+    htf_band_trap_sl_multiple: float = Field(default=1.50, gt=0.0)
+    allow_countertrend: bool = False
+
+    @field_validator("sr_max_age_bars")
+    @classmethod
+    def _validate_sr_max_age_bars(cls, values: dict[str, int]) -> dict[str, int]:
+        cleaned: dict[str, int] = {}
+        for tf, max_bars in values.items():
+            norm = str(tf).strip().lower()
+            timeframe_to_timedelta(norm)
+            if int(max_bars) < 1:
+                raise ValueError(f"sr_max_age_bars[{norm}] must be >= 1.")
+            cleaned[norm] = int(max_bars)
+        return cleaned
+
+    @field_validator("sr_timeframes", "entry_timeframes")
+    @classmethod
+    def _validate_tf_list(cls, values: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        seen: set[str] = set()
+        for tf in values:
+            normalized = tf.strip().lower()
+            timeframe_to_timedelta(normalized)
+            if normalized not in seen:
+                seen.add(normalized)
+                cleaned.append(normalized)
+        if not cleaned:
+            raise ValueError("Timeframe list must not be empty.")
+        return cleaned
+
+    @model_validator(mode="after")
+    def _validate_bar_windows(self) -> StrategyConfig:
+        if self.setup_a_double_min_bars > self.setup_a_double_max_bars:
+            raise ValueError("setup_a_double_min_bars must be <= setup_a_double_max_bars.")
+        if self.setup_b_retest_min_bars > self.setup_b_retest_max_bars:
+            raise ValueError("setup_b_retest_min_bars must be <= setup_b_retest_max_bars.")
+        return self
+
+
+class RiskConfig(BaseModel):
+    """Phase 2 deterministic SL, TP, net R:R, and fixed-fractional position sizing config."""
+
+    risk_per_trade_pct: float = Field(default=0.01, gt=0.0, le=0.10)
+    reduced_risk_multiplier: float = Field(default=0.50, gt=0.0, le=1.0)
+    sl_band_atr_buffer: float = Field(default=0.30, ge=0.0)
+    sl_swing_atr_buffer: float = Field(default=0.15, ge=0.0)
+    min_sl_pct_ltf: float = Field(default=0.0035, gt=0.0, le=0.25)
+    min_sl_pct_htf: float = Field(default=0.0050, gt=0.0, le=0.25)
+    est_round_trip_cost_pct: float = Field(default=0.0012, ge=0.0, le=0.05)
+    min_net_rr_tp1: float = Field(default=1.50, gt=0.0)
+    min_net_rr_tp2: float = Field(default=2.00, gt=0.0)
+    wide_band_min_net_rr_tp2: float = Field(default=2.50, gt=0.0)
+    tp2_fallback_r: float = Field(default=3.00, gt=0.0)
+    max_leverage: float = Field(default=10.0, gt=0.0, le=100.0)
+    default_equity_usd: float = Field(default=10_000.0, gt=0.0)
+
+    def min_sl_pct_for_timeframe(self, timeframe: str) -> float:
+        """Return minimum allowed SL distance fraction for the given timeframe group."""
+        tf_ms = timeframe_to_ms(timeframe)
+        if tf_ms <= timeframe_to_ms("15m"):
+            return self.min_sl_pct_ltf
+        return self.min_sl_pct_htf
+
+    @model_validator(mode="after")
+    def _validate_rr_order(self) -> RiskConfig:
+        if self.min_net_rr_tp2 < self.min_net_rr_tp1:
+            raise ValueError("min_net_rr_tp2 must be >= min_net_rr_tp1.")
+        if self.wide_band_min_net_rr_tp2 < self.min_net_rr_tp2:
+            raise ValueError("wide_band_min_net_rr_tp2 must be >= min_net_rr_tp2.")
+        return self
+
+
 class Settings(BaseModel):
-    """Top-level Phase 1 application settings loaded from config/settings.yaml."""
+    """Top-level application settings loaded from config/settings.yaml."""
 
     exchange_id: str = Field(..., min_length=1)
     symbols: list[str] = Field(..., min_length=1)
@@ -59,6 +173,8 @@ class Settings(BaseModel):
     warmup_bars: int = Field(default=1_000, ge=200)
     data_dir: Path = Field(default=Path("data/parquet"))
     exchange_options: ExchangeOptions = Field(default_factory=ExchangeOptions)
+    strategy: StrategyConfig = Field(default_factory=StrategyConfig)
+    risk: RiskConfig = Field(default_factory=RiskConfig)
 
     @field_validator("exchange_id")
     @classmethod
