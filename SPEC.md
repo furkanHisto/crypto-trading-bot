@@ -395,6 +395,18 @@ Telegram dispatches only on state transitions and scheduled performance summarie
    * **Never mix per-TF IS/OOS labels from different calendar cutoffs** into one combined portfolio IS/OOS table. The combined multi-stream portfolio reports full compounding equity, `max_concurrent_open_positions`, and `max_open_risk_pct` (peak simultaneously open `initial_risk_usd / equity`).
    * Annualized `sharpe_ratio` (and `sortino_ratio`) are computed over **all calendar days** in the backtest window, padding flat days with `0.0` daily return before scaling by $\sqrt{365}$.
 
+## Dual-Track System Architecture (v0.4+)
+
+The codebase maintains a single shared infrastructure (`src/data`, `src/indicators`, `src/risk`, `src/backtest`, Telegram/SQLite alerts) serving two strictly isolated tracks tagged by `strategy_id`:
+
+1. **Track 1A — `trend_breakout_v1` (Autonomous Mechanical Track):**
+   - Goal: Statistically validated positive net expectancy across a multi-asset liquid perp basket (`BTC`, `ETH`, `SOL`, `BNB`, `XRP`, `LINK`, `AVAX`) on `4h` / `1d`.
+   - Gate: Must pass chronological Rolling Walk-Forward validation (`NetPF >= 1.25`, `MaxDD <= 20%`, majority of assets profitable) before paper-trading deployment.
+
+2. **Track 2 — `mwhalekiller_scanner_v1` (Discretionary Scanner & Risk Assistant):**
+   - Goal: Surface `1h`/`4h` `B_BREAK_RETEST` setups alongside causal `1W` macro S/R zones and deterministic position sizing/SL levels via Telegram.
+   - Gate: Explicit human-in-the-loop approval required; never treated as an autonomous positive-expectancy strategy unless the user's logged `TAKEN` vs. `SKIPPED` paper journal proves positive discretionary edge.
+
 ## 10. Phased Development Roadmap & Verification Gates
 
 Work strictly one phase at a time. Never advance until the current phase's exit gate is verified.
