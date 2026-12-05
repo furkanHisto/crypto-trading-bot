@@ -133,3 +133,43 @@ research_basket:
     4h: 8760  # ~4 years (4 * 365 * 6) for full 2024/2025/2026 walk-forward OOS coverage
     1d: 1660  # ~4.5 years (~4y + 200d EMA-200 warmup)
 
+# Phase 5A: Frozen Track 1A autonomous mechanical paper-trading configuration (SPEC.md v0.5).
+# AI filter is disabled by design to preserve fat-tail breakout expectancy.
+track1a:
+  strategy_id: trend_breakout_v1
+  timeframe: 1d
+  entry_lookback: 40
+  atr_sl_mult: 3.0
+  macro_ema_period: 200
+  exit_mode: donchian_half
+  risk_per_trade_pct: 0.01
+  max_leverage: 10.0
+  min_sl_pct: 0.005
+  taker_fee_pct: 0.0005
+  slippage_pct: 0.0002
+  initial_equity_usd: 10000.0
+  max_concurrent_positions_per_symbol: 1
+  ai_enabled: false
+  symbols:
+    - BTC/USDT:USDT
+    - ETH/USDT:USDT
+    - SOL/USDT:USDT
+    - BNB/USDT:USDT
+    - XRP/USDT:USDT
+    - LINK/USDT:USDT
+    - AVAX/USDT:USDT
+
+# Shared SQLite paper-trading ledger (stored under git-ignored /data/).
+paper_trading:
+  db_path: data/state/bot_state.db
+  busy_timeout_ms: 5000
+
+# Shared Telegram alert notifier (default safely disabled).
+# Secrets (TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID) are read strictly from OS env / .env, never YAML.
+telegram:
+  enabled: false
+  timeout_seconds: 10.0
+  parse_mode: HTML
+  send_heartbeat: true
+  send_stop_trailed: true
+

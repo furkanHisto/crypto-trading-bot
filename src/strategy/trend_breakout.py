@@ -1035,15 +1035,6 @@ def simulate_trend_breakout_portfolio(
         direction = pos.direction
         qty = pos.entry_qty
 
-        exit_fill = apply_adverse_slippage(raw_exit, direction, False, slip_pct)
-        exit_slip = qty * abs(exit_fill - raw_exit)
-        exit_fee = qty * exit_fill * taker_fee
-
-        # Exact un-slipped gross PnL (zero slippage double-counting).
-        gross_pnl = direction.sign * qty * (raw_exit - pos.raw_entry_price)
-        slippage_usd = pos.entry_slippage_usd + exit_slip
-        fees_usd = pos.entry_fee_usd + exit_fee
-
         exit_time_ns = int(st.stream.close_ns[exit_bar_idx])
         funding_pnl, f_exp, f_match, f_miss = st.stream.funding.accrue(
             direction=direction,
@@ -1055,22 +1046,31 @@ def simulate_trend_breakout_portfolio(
             tp1_ns=None,
         )
 
-        net_pnl = gross_pnl - slippage_usd - fees_usd + funding_pnl
-
-        # Runtime accounting identity parity check against actual filled prices.
-        filled_pnl = direction.sign * qty * (exit_fill - pos.entry_fill_price)
-        alt_net = filled_pnl - fees_usd + funding_pnl
-        tol = max(_PNL_IDENTITY_TOL, 1e-11 * pos.entry_notional_usd)
-        if abs(net_pnl - alt_net) > tol:
-            raise RuntimeError(
-                f"PnL accounting identity violation on {pos.signal_id}: "
-                f"net={net_pnl:.12f} vs alt={alt_net:.12f}"
-            )
+        acct = compute_closed_trade_pnl(
+            signal_id=pos.signal_id,
+            direction=direction,
+            qty=qty,
+            raw_entry_price=pos.raw_entry_price,
+            entry_fill_price=pos.entry_fill_price,
+            entry_slippage_usd=pos.entry_slippage_usd,
+            entry_fee_usd=pos.entry_fee_usd,
+            entry_notional_usd=pos.entry_notional_usd,
+            initial_risk_usd=pos.initial_risk_usd,
+            raw_exit_price=raw_exit,
+            taker_fee_pct=taker_fee,
+            slippage_pct=slip_pct,
+            funding_pnl_usd=funding_pnl,
+        )
+        exit_fill = acct.exit_fill_price
+        gross_pnl = acct.gross_pnl_usd
+        slippage_usd = acct.slippage_usd
+        fees_usd = acct.fees_usd
+        net_pnl = acct.net_pnl_usd
+        r_mult = acct.r_multiple
 
         current_equity += net_pnl
         peak_equity = max(peak_equity, current_equity)
         dd_pct = ((peak_equity - current_equity) / peak_equity * 100.0) if peak_equity > 0.0 else 0.0
-        r_mult = net_pnl / pos.initial_risk_usd if pos.initial_risk_usd > 0.0 else 0.0
         cumulative_r += r_mult
         hold_hours = max(0.0, (exit_time_ns - pos.entry_time_ns) / 3_600_000_000_000.0)
 
@@ -1294,62 +1294,46 @@ def simulate_trend_breakout_portfolio(
             bar_high = float(s.highs[b])
             bar_low = float(s.lows[b])
             bar_close = float(s.closes[b])
-            stop = pos.active_stop_price
-
-            hit = bar_low <= stop if pos.direction is Direction.LONG else bar_high >= stop
-            if hit:
-                raw_exit = min(bar_open, stop) if pos.direction is Direction.LONG else max(
-                    bar_open, stop
-                )
-                if pos.trailing_activated:
-                    reason = (
-                        TrendBreakoutExitReason.DONCHIAN_EXIT
-                        if pos.params.exit_mode == "donchian_half"
-                        else TrendBreakoutExitReason.TRAILING_SL
-                    )
-                else:
-                    reason = TrendBreakoutExitReason.INITIAL_SL
+            hit, raw_exit, reason = evaluate_position_bar_exit(
+                direction=pos.direction,
+                active_stop_price=pos.active_stop_price,
+                trailing_activated=pos.trailing_activated,
+                exit_mode=pos.params.exit_mode,
+                bar_open=bar_open,
+                bar_high=bar_high,
+                bar_low=bar_low,
+            )
+            if hit and raw_exit is not None and reason is not None:
                 _close_position(st, pos, b, raw_exit, reason)
             elif b == st.last_allowed_bar_idx:
                 _close_position(st, pos, b, bar_close, TrendBreakoutExitReason.END_OF_DATA)
             else:
                 # Position survived bar `b` -> update extreme & monotonically ratchet stop for b + 1.
-                if pos.direction is Direction.LONG:
-                    pos.highest_high = (
-                        bar_high if pos.highest_high is None else max(pos.highest_high, bar_high)
-                    )
-                    cand: float | None = None
-                    if pos.params.exit_mode == "chandelier":
-                        atr_b = float(s.atr_14[b])
-                        if math.isfinite(atr_b) and atr_b > 0.0:
-                            cand = pos.highest_high - pos.params.atr_sl_mult * atr_b
-                    else:
-                        _, _, ex_l, _ = s.get_donchian(pos.params.entry_lookback)
-                        val = float(ex_l[b])
-                        if math.isfinite(val) and val > 0.0:
-                            cand = val
-                    if cand is not None and cand > pos.active_stop_price:
-                        pos.active_stop_price = cand
-                        if pos.active_stop_price > pos.initial_sl_price:
-                            pos.trailing_activated = True
-                else:
-                    pos.lowest_low = (
-                        bar_low if pos.lowest_low is None else min(pos.lowest_low, bar_low)
-                    )
-                    cand = None
-                    if pos.params.exit_mode == "chandelier":
-                        atr_b = float(s.atr_14[b])
-                        if math.isfinite(atr_b) and atr_b > 0.0:
-                            cand = pos.lowest_low + pos.params.atr_sl_mult * atr_b
-                    else:
-                        _, _, _, ex_h = s.get_donchian(pos.params.entry_lookback)
-                        val = float(ex_h[b])
-                        if math.isfinite(val) and val > 0.0:
-                            cand = val
-                    if cand is not None and cand < pos.active_stop_price:
-                        pos.active_stop_price = cand
-                        if pos.active_stop_price < pos.initial_sl_price:
-                            pos.trailing_activated = True
+                ex_low_val: float | None = None
+                ex_high_val: float | None = None
+                if pos.params.exit_mode == "donchian_half":
+                    _, _, ex_l, ex_h = s.get_donchian(pos.params.entry_lookback)
+                    ex_low_val = float(ex_l[b])
+                    ex_high_val = float(ex_h[b])
+                new_stop, new_trailing, new_hh, new_ll = compute_next_trailing_stop(
+                    direction=pos.direction,
+                    exit_mode=pos.params.exit_mode,
+                    initial_sl_price=pos.initial_sl_price,
+                    active_stop_price=pos.active_stop_price,
+                    trailing_activated=pos.trailing_activated,
+                    bar_high=bar_high,
+                    bar_low=bar_low,
+                    highest_high=pos.highest_high,
+                    lowest_low=pos.lowest_low,
+                    atr_14=float(s.atr_14[b]),
+                    exit_donchian_low=ex_low_val,
+                    exit_donchian_high=ex_high_val,
+                    atr_sl_mult=pos.params.atr_sl_mult,
+                )
+                pos.active_stop_price = new_stop
+                pos.trailing_activated = new_trailing
+                pos.highest_high = new_hh
+                pos.lowest_low = new_ll
 
         # 2. Evaluate fresh closed-candle breakout signal on bar `b` for entry at `open[b + 1]`.
         next_b = b + 1
@@ -1434,12 +1418,32 @@ def simulate_trend_breakout_portfolio(
     )
 
 
-def _check_bar_signal(
+@dataclass(frozen=True)
+class ClosedTradeAccounting:
+    """Exact PnL and cost decomposition for a closed ``trend_breakout_v1`` position."""
+
+    raw_exit_price: float
+    exit_fill_price: float
+    exit_slippage_usd: float
+    exit_fee_usd: float
+    gross_pnl_usd: float
+    slippage_usd: float
+    fees_usd: float
+    funding_pnl_usd: float
+    net_pnl_usd: float
+    r_multiple: float
+
+
+def evaluate_bar_signal(
     stream: TrendBreakoutStream,
     bar_idx: int,
     params: TrendBreakoutParams,
-) -> tuple[Direction, float] | None:
-    """Fast inline causal breakout check on closed bar ``bar_idx``."""
+) -> tuple[Direction, float, float, float] | None:
+    """Canonical causal breakout check on closed bar ``bar_idx``.
+
+    Returns ``(direction, initial_sl_price, donchian_level, atr_14)`` or ``None``.
+    Shared identically by the backtester and the live paper-trading runner.
+    """
     reg = int(stream.macro_regime[bar_idx])
     if reg == 0:
         return None
@@ -1455,11 +1459,169 @@ def _check_bar_signal(
 
     if reg == 1 and c > hi_lvl:
         sl = c - params.atr_sl_mult * atr
-        return (Direction.LONG, sl) if sl > 0.0 else None
+        return (Direction.LONG, sl, hi_lvl, atr) if sl > 0.0 else None
     if reg == -1 and c < lo_lvl:
         sl = c + params.atr_sl_mult * atr
-        return (Direction.SHORT, sl)
+        return (Direction.SHORT, sl, lo_lvl, atr)
     return None
+
+
+def evaluate_position_bar_exit(
+    *,
+    direction: Direction,
+    active_stop_price: float,
+    trailing_activated: bool,
+    exit_mode: ExitMode,
+    bar_open: float,
+    bar_high: float,
+    bar_low: float,
+) -> tuple[bool, float | None, TrendBreakoutExitReason | None]:
+    """Pessimistic gap-aware stop check against the frozen ``active_stop_price`` from ``b - 1``."""
+    hit = (
+        bar_low <= active_stop_price
+        if direction is Direction.LONG
+        else bar_high >= active_stop_price
+    )
+    if not hit:
+        return False, None, None
+
+    raw_exit = (
+        min(bar_open, active_stop_price)
+        if direction is Direction.LONG
+        else max(bar_open, active_stop_price)
+    )
+    if trailing_activated:
+        reason = (
+            TrendBreakoutExitReason.DONCHIAN_EXIT
+            if exit_mode == "donchian_half"
+            else TrendBreakoutExitReason.TRAILING_SL
+        )
+    else:
+        reason = TrendBreakoutExitReason.INITIAL_SL
+    return True, raw_exit, reason
+
+
+def compute_next_trailing_stop(
+    *,
+    direction: Direction,
+    exit_mode: ExitMode,
+    initial_sl_price: float,
+    active_stop_price: float,
+    trailing_activated: bool,
+    bar_high: float,
+    bar_low: float,
+    highest_high: float | None,
+    lowest_low: float | None,
+    atr_14: float,
+    exit_donchian_low: float | None,
+    exit_donchian_high: float | None,
+    atr_sl_mult: float,
+) -> tuple[float, bool, float | None, float | None]:
+    """Strictly monotonic trailing-stop ratchet computed at ``close[b]`` for bar ``b + 1``."""
+    new_stop = active_stop_price
+    new_trailing = trailing_activated
+    new_hh = highest_high
+    new_ll = lowest_low
+
+    if direction is Direction.LONG:
+        new_hh = bar_high if new_hh is None else max(new_hh, bar_high)
+        cand: float | None = None
+        if exit_mode == "chandelier":
+            if math.isfinite(atr_14) and atr_14 > 0.0:
+                cand = new_hh - atr_sl_mult * atr_14
+        elif (
+            exit_donchian_low is not None
+            and math.isfinite(exit_donchian_low)
+            and exit_donchian_low > 0.0
+        ):
+            cand = exit_donchian_low
+        if cand is not None and cand > new_stop:
+            new_stop = cand
+            if new_stop > initial_sl_price:
+                new_trailing = True
+    else:
+        new_ll = bar_low if new_ll is None else min(new_ll, bar_low)
+        cand = None
+        if exit_mode == "chandelier":
+            if math.isfinite(atr_14) and atr_14 > 0.0:
+                cand = new_ll + atr_sl_mult * atr_14
+        elif (
+            exit_donchian_high is not None
+            and math.isfinite(exit_donchian_high)
+            and exit_donchian_high > 0.0
+        ):
+            cand = exit_donchian_high
+        if cand is not None and cand < new_stop:
+            new_stop = cand
+            if new_stop < initial_sl_price:
+                new_trailing = True
+
+    return new_stop, new_trailing, new_hh, new_ll
+
+
+def compute_closed_trade_pnl(
+    *,
+    signal_id: str,
+    direction: Direction,
+    qty: float,
+    raw_entry_price: float,
+    entry_fill_price: float,
+    entry_slippage_usd: float,
+    entry_fee_usd: float,
+    entry_notional_usd: float,
+    initial_risk_usd: float,
+    raw_exit_price: float,
+    taker_fee_pct: float,
+    slippage_pct: float,
+    funding_pnl_usd: float,
+) -> ClosedTradeAccounting:
+    """Compute closed trade accounting with runtime ``1e-9`` PnL identity verification."""
+    exit_fill = apply_adverse_slippage(raw_exit_price, direction, False, slippage_pct)
+    exit_slip = qty * abs(exit_fill - raw_exit_price)
+    exit_fee = qty * exit_fill * taker_fee_pct
+
+    # Exact un-slipped gross PnL (zero slippage double-counting).
+    gross_pnl = direction.sign * qty * (raw_exit_price - raw_entry_price)
+    slippage_usd = entry_slippage_usd + exit_slip
+    fees_usd = entry_fee_usd + exit_fee
+    net_pnl = gross_pnl - slippage_usd - fees_usd + funding_pnl_usd
+
+    # Runtime accounting identity check (both decomposition and filled-price cross-check).
+    reconstructed = gross_pnl - slippage_usd - fees_usd + funding_pnl_usd
+    filled_pnl = direction.sign * qty * (exit_fill - entry_fill_price)
+    alt_net = filled_pnl - fees_usd + funding_pnl_usd
+    tol = max(_PNL_IDENTITY_TOL, 1e-11 * entry_notional_usd)
+    if abs(net_pnl - reconstructed) > _PNL_IDENTITY_TOL or abs(net_pnl - alt_net) > tol:
+        raise RuntimeError(
+            f"PnL accounting identity violation on {signal_id}: "
+            f"net={net_pnl:.12f} vs alt={alt_net:.12f}"
+        )
+
+    r_mult = net_pnl / initial_risk_usd if initial_risk_usd > 0.0 else 0.0
+    return ClosedTradeAccounting(
+        raw_exit_price=raw_exit_price,
+        exit_fill_price=exit_fill,
+        exit_slippage_usd=exit_slip,
+        exit_fee_usd=exit_fee,
+        gross_pnl_usd=gross_pnl,
+        slippage_usd=slippage_usd,
+        fees_usd=fees_usd,
+        funding_pnl_usd=funding_pnl_usd,
+        net_pnl_usd=net_pnl,
+        r_multiple=r_mult,
+    )
+
+
+def _check_bar_signal(
+    stream: TrendBreakoutStream,
+    bar_idx: int,
+    params: TrendBreakoutParams,
+) -> tuple[Direction, float] | None:
+    """Fast inline causal breakout check on closed bar ``bar_idx``."""
+    res = evaluate_bar_signal(stream, bar_idx, params)
+    if res is None:
+        return None
+    return res[0], res[1]
 
 
 def _profit_factor_from_values(values: Sequence[float]) -> float | None:

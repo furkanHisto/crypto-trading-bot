@@ -427,6 +427,22 @@ The codebase maintains a single shared infrastructure (`src/data`, `src/indicato
     2. `7` of `115` trades were still open `END_OF_DATA` positions marked-to-market on `2026-12-05` (contributing `+$2,827.29` of `+$8,088.71`), and `funding_coverage_pct = 11.8%` (`6.7%` ex-EOD) due to OKX's ~3-month public REST funding retention window (missing 8h events are booked at `0.0`, never fabricated; conservative `-0.01%/8h` Long stress test reported alongside).
   - **Status:** Eligible for Phase 5 paper trading & Telegram alerts (which provides true forward blind validation).
 
+## Phase 5 — Dual-Track Paper Trading & Telegram Alert Engine (v0.5)
+
+Phase 5 transitions validated infrastructure into forward blind paper trading and structured Telegram alerting (**zero live order execution**; `src/data/exchange_client.py` remains 100% read-only). Both tracks share a single stdlib SQLite ledger (`src/state/db.py`, default path `data/state/bot_state.db` under git-ignored `/data/`) and Telegram notifier (`src/notifications/telegram.py`), strictly isolated by `strategy_id`:
+
+- **Phase 5A — Track 1A Autonomous Paper Runner (`strategy_id = "trend_breakout_v1"`):**
+  - Daily `00:00 UTC` closed-candle runner (`src/paper/track1a_runner.py`, CLI `scripts/run_track1a_paper.py`) executing the frozen `1d` `donchian_half` parameters (`N=40`, `k=3.0`, `macro_ema_period=200`, `M=20`, `risk_per_trade_pct=0.01`, `max_leverage=10.0`, `initial_equity_usd=10000.0`, `ai_enabled=false`) across the 7 liquid OKX USDT-perps (`BTC`, `ETH`, `SOL`, `BNB`, `XRP`, `LINK`, `AVAX`).
+  - Reuses canonical indicator, sizing, slippage, funding accrual, stop-exit, and trailing-ratchet helpers directly from `src/strategy/trend_breakout.py` (exact `<= 1e-9` paper-vs-backtest parity).
+  - Hard DB-level guards: `UNIQUE(strategy_id, symbol, timeframe, signal_bar_close_time_utc)` on `signals` (idempotency), `UNIQUE(strategy_id, symbol)` on `paper_positions` (`max_concurrent_positions_per_symbol = 1` across all timeframes), `UNIQUE(strategy_id, signal_id)` on `paper_trades`.
+  - Read-only `open[i + 1]` lookup on the newly opened running bar via `fetch_open_candle_open_price()` (unclosed candles are **never** written to Parquet), with explicit `SIGNAL_CLOSE_FALLBACK` logging if unavailable.
+  - Emits `ENTRY_CONFIRMED`, `STOP_TRAILED`, `POSITION_CLOSED`, and `DAILY_HEARTBEAT` alerts **after** atomic SQLite commit (`BEGIN IMMEDIATE`) so a Telegram outage can never corrupt paper state. Secrets (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`) are read strictly from environment variables / `.env` (existing OS env vars always take precedence; never stored in YAML or git).
+
+- **Phase 5B — Track 2 Discretionary Scanner & Paper Journal (`strategy_id = "mwhalekiller_scanner_v1"`, deferred):**
+  - Built directly on top of the Phase 5A shared SQLite ledger and Telegram layer (no duplicated DB or notifier stack).
+  - Surfaces `1h`/`4h` `B_BREAK_RETEST` setups alongside causal `1W` macro S/R zones (including discretionary watchlist symbols such as `ZEC/USDT:USDT`) with deterministic SL and sizing levels.
+  - Adds human-in-the-loop inline Telegram `TAKEN` / `SKIPPED` journal logging; requires fixing the known `ema_200` `NaN` warmup guard in `src/strategy/engine.py` before activation.
+
 ## 10. Phased Development Roadmap & Verification Gates
 
 Work strictly one phase at a time. Never advance until the current phase's exit gate is verified.
@@ -463,7 +479,7 @@ Work strictly one phase at a time. Never advance until the current phase's exit 
 
 * **Exit Gate:** Zero look-ahead unit tests pass; visual spot-check on 20+ Plotly charts matches manual chart analysis.
 
-### PHASE 3 — Backtesting & Statistical Validation *(CURRENT PHASE)*
+### PHASE 3 — Backtesting & Statistical Validation *(COMPLETED — Track 1A PASSED, commit afbc5f9)*
 
 * Build causal backtester with fees, slippage, funding, pessimistic intrabar resolution, and walk-forward reports.
 

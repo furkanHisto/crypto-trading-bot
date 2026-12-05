@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import itertools
 import logging
+import math
 import os
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable
@@ -172,6 +173,19 @@ class ExchangeClient(ABC):
         before_ts_ms: int | None = None,
     ) -> pd.DataFrame:
         """Fetch historical funding rates with pagination."""
+
+    async def fetch_open_candle_open_price(
+        self,
+        symbol: str,
+        timeframe: str,
+        expected_open_ts_ms: int,
+    ) -> float | None:
+        """Strictly read-only lookup for the scalar ``open`` price of a newly opened candle.
+
+        Never writes or exposes incomplete candles for indicator calculation or Parquet storage.
+        Returns ``None`` when unavailable so paper-execution callers can fall back explicitly.
+        """
+        return None
 
 
 class CCXTExchangeClient(ExchangeClient):
@@ -509,6 +523,34 @@ class CCXTExchangeClient(ExchangeClient):
 
         raw_df = self._rows_to_ohlcv_df(rows_by_ts)
         return filter_closed_candles(raw_df, timeframe=timeframe, now_utc=now_ts.to_pydatetime())
+
+    async def fetch_open_candle_open_price(
+        self,
+        symbol: str,
+        timeframe: str,
+        expected_open_ts_ms: int,
+    ) -> float | None:
+        """Read-only lookup for the scalar ``open`` of the bar at ``expected_open_ts_ms``.
+
+        Queries the public OHLCV endpoint only and returns the matching bar's ``open`` float
+        (never ``high``/``low``/``close``/``volume`` and never persists unclosed bars to disk).
+        """
+        await self._ensure_markets()
+        target_ms = int(expected_open_ts_ms)
+        latest = await self._fetch_ohlcv_page(symbol, timeframe, since=None, limit=3)
+        for row in latest or []:
+            if len(row) >= 2 and int(row[0]) == target_ms:
+                val = float(row[1])
+                if math.isfinite(val) and val > 0.0:
+                    return val
+
+        fallback = await self._fetch_ohlcv_page(symbol, timeframe, since=target_ms, limit=2)
+        for row in fallback or []:
+            if len(row) >= 2 and int(row[0]) == target_ms:
+                val = float(row[1])
+                if math.isfinite(val) and val > 0.0:
+                    return val
+        return None
 
     async def fetch_funding_rates(
         self,

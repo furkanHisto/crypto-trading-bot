@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from datetime import timedelta
 from pathlib import Path
+from typing import Literal
 
 import yaml
 from dotenv import load_dotenv
@@ -270,6 +271,89 @@ class ResearchBasketConfig(BaseModel):
         return self.history_target_bars.get(norm, fallback)
 
 
+class Track1AConfig(BaseModel):
+    """Frozen Phase 5A configuration for autonomous Track 1A (``trend_breakout_v1``)."""
+
+    strategy_id: str = Field(default="trend_breakout_v1", min_length=1)
+    timeframe: str = Field(default="1d", min_length=1)
+    entry_lookback: int = Field(default=40, ge=2)
+    atr_sl_mult: float = Field(default=3.0, gt=0.0)
+    macro_ema_period: int = Field(default=200, ge=2)
+    exit_mode: Literal["chandelier", "donchian_half"] = Field(default="donchian_half")
+    risk_per_trade_pct: float = Field(default=0.01, gt=0.0, le=0.10)
+    max_leverage: float = Field(default=10.0, gt=0.0, le=100.0)
+    min_sl_pct: float = Field(default=0.005, gt=0.0, le=0.25)
+    taker_fee_pct: float = Field(default=0.0005, ge=0.0, le=0.05)
+    slippage_pct: float = Field(default=0.0002, ge=0.0, le=0.05)
+    initial_equity_usd: float = Field(default=10_000.0, gt=0.0)
+    max_concurrent_positions_per_symbol: int = Field(default=1, ge=1, le=1)
+    ai_enabled: bool = Field(default=False)
+    symbols: list[str] = Field(
+        default_factory=lambda: list(DEFAULT_RESEARCH_BASKET_SYMBOLS),
+        min_length=1,
+    )
+
+    @field_validator("strategy_id")
+    @classmethod
+    def _validate_strategy_id(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("track1a.strategy_id must not be empty.")
+        return cleaned
+
+    @field_validator("timeframe")
+    @classmethod
+    def _validate_timeframe(cls, value: str) -> str:
+        norm = value.strip().lower()
+        timeframe_to_timedelta(norm)
+        return norm
+
+    @field_validator("ai_enabled")
+    @classmethod
+    def _enforce_ai_disabled(cls, value: bool) -> bool:
+        if value:
+            raise ValueError(
+                "AI filter is disabled by design on Track 1A (trend_breakout_v1) "
+                "to preserve fat-tail breakout expectancy."
+            )
+        return value
+
+    @field_validator("symbols")
+    @classmethod
+    def _validate_symbols(cls, values: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        seen: set[str] = set()
+        for sym in values:
+            s = sym.strip()
+            if not s:
+                raise ValueError("track1a.symbols entries must not be empty.")
+            if s not in seen:
+                seen.add(s)
+                cleaned.append(s)
+        if not cleaned:
+            raise ValueError("track1a.symbols must contain at least one symbol.")
+        return cleaned
+
+
+class PaperTradingConfig(BaseModel):
+    """Shared SQLite paper-trading state and ledger configuration."""
+
+    db_path: Path = Field(default=Path("data/state/bot_state.db"))
+    busy_timeout_ms: int = Field(default=5_000, ge=100, le=60_000)
+
+
+class TelegramConfig(BaseModel):
+    """Shared Telegram alert notifier configuration (never stores secrets in YAML)."""
+
+    model_config = {"extra": "forbid"}
+
+    enabled: bool = False
+    timeout_seconds: float = Field(default=10.0, gt=0.0, le=60.0)
+    parse_mode: Literal["HTML", "NONE"] = Field(default="HTML")
+    send_heartbeat: bool = True
+    send_stop_trailed: bool = True
+
+
 class Settings(BaseModel):
     """Top-level application settings loaded from config/settings.yaml."""
 
@@ -286,6 +370,9 @@ class Settings(BaseModel):
     risk: RiskConfig = Field(default_factory=RiskConfig)
     backtest: BacktestConfig = Field(default_factory=BacktestConfig)
     research_basket: ResearchBasketConfig = Field(default_factory=ResearchBasketConfig)
+    track1a: Track1AConfig = Field(default_factory=Track1AConfig)
+    paper_trading: PaperTradingConfig = Field(default_factory=PaperTradingConfig)
+    telegram: TelegramConfig = Field(default_factory=TelegramConfig)
 
     @field_validator("history_target_bars")
     @classmethod
