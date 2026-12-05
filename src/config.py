@@ -188,6 +188,87 @@ DEFAULT_HISTORY_TARGET_BARS: dict[str, int] = {
     "1w": 2_000,
 }
 
+DEFAULT_RESEARCH_BASKET_SYMBOLS: list[str] = [
+    "BTC/USDT:USDT",
+    "ETH/USDT:USDT",
+    "SOL/USDT:USDT",
+    "BNB/USDT:USDT",
+    "XRP/USDT:USDT",
+    "LINK/USDT:USDT",
+    "AVAX/USDT:USDT",
+]
+
+DEFAULT_RESEARCH_BASKET_TIMEFRAMES: list[str] = ["4h", "1d"]
+
+DEFAULT_RESEARCH_BASKET_TARGET_BARS: dict[str, int] = {
+    "4h": 8_760,
+    "1d": 1_660,
+}
+
+
+class ResearchBasketConfig(BaseModel):
+    """Isolated multi-asset perpetual basket configuration for Track 1A research."""
+
+    symbols: list[str] = Field(
+        default_factory=lambda: list(DEFAULT_RESEARCH_BASKET_SYMBOLS),
+        min_length=1,
+    )
+    timeframes: list[str] = Field(
+        default_factory=lambda: list(DEFAULT_RESEARCH_BASKET_TIMEFRAMES),
+        min_length=1,
+    )
+    history_target_bars: dict[str, int] = Field(
+        default_factory=lambda: dict(DEFAULT_RESEARCH_BASKET_TARGET_BARS)
+    )
+
+    @field_validator("symbols")
+    @classmethod
+    def _validate_symbols(cls, values: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        seen: set[str] = set()
+        for sym in values:
+            s = sym.strip()
+            if not s:
+                raise ValueError("Research basket symbol entries must not be empty.")
+            if s not in seen:
+                seen.add(s)
+                cleaned.append(s)
+        if not cleaned:
+            raise ValueError("research_basket.symbols must contain at least one symbol.")
+        return cleaned
+
+    @field_validator("timeframes")
+    @classmethod
+    def _validate_timeframes(cls, values: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        seen: set[str] = set()
+        for tf in values:
+            normalized = tf.strip().lower()
+            timeframe_to_timedelta(normalized)
+            if normalized not in seen:
+                seen.add(normalized)
+                cleaned.append(normalized)
+        if not cleaned:
+            raise ValueError("research_basket.timeframes must contain at least one valid timeframe.")
+        return cleaned
+
+    @field_validator("history_target_bars")
+    @classmethod
+    def _validate_history_target_bars(cls, values: dict[str, int]) -> dict[str, int]:
+        cleaned: dict[str, int] = {}
+        for tf, target in values.items():
+            norm = str(tf).strip().lower()
+            timeframe_to_timedelta(norm)
+            if int(target) < 1:
+                raise ValueError(f"research_basket.history_target_bars[{norm}] must be >= 1.")
+            cleaned[norm] = int(target)
+        return cleaned
+
+    def target_bars_for_timeframe(self, timeframe: str, fallback: int = 1_000) -> int:
+        """Return target closed bar count for a research-basket timeframe."""
+        norm = timeframe.strip().lower()
+        return self.history_target_bars.get(norm, fallback)
+
 
 class Settings(BaseModel):
     """Top-level application settings loaded from config/settings.yaml."""
@@ -204,6 +285,7 @@ class Settings(BaseModel):
     strategy: StrategyConfig = Field(default_factory=StrategyConfig)
     risk: RiskConfig = Field(default_factory=RiskConfig)
     backtest: BacktestConfig = Field(default_factory=BacktestConfig)
+    research_basket: ResearchBasketConfig = Field(default_factory=ResearchBasketConfig)
 
     @field_validator("history_target_bars")
     @classmethod

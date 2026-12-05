@@ -10,6 +10,7 @@ from pydantic import ValidationError
 
 from src.config import (
     BacktestConfig,
+    ResearchBasketConfig,
     RiskConfig,
     StrategyConfig,
     load_settings,
@@ -122,3 +123,38 @@ def test_invalid_config_rejected(tmp_path: Path) -> None:
 
     with pytest.raises(ValidationError):
         StrategyConfig(setup_a_double_min_bars=10, setup_a_double_max_bars=5)
+
+
+def test_research_basket_config_and_backward_compatibility(tmp_path: Path) -> None:
+    """Track 1A research_basket loads cleanly without altering legacy defaults."""
+    settings = load_settings("config/settings.yaml", env_path=None)
+    assert settings.research_basket.symbols == [
+        "BTC/USDT:USDT",
+        "ETH/USDT:USDT",
+        "SOL/USDT:USDT",
+        "BNB/USDT:USDT",
+        "XRP/USDT:USDT",
+        "LINK/USDT:USDT",
+        "AVAX/USDT:USDT",
+    ]
+    assert settings.research_basket.timeframes == ["4h", "1d"]
+    assert settings.research_basket.target_bars_for_timeframe("4h") == 8_760
+    assert settings.research_basket.target_bars_for_timeframe("1d") == 1_660
+    assert settings.research_basket.target_bars_for_timeframe("1w", fallback=500) == 500
+
+    # Legacy YAML without `research_basket:` remains 100% backward compatible.
+    legacy_yaml = tmp_path / "legacy_no_basket.yaml"
+    legacy_yaml.write_text(
+        "exchange_id: okx\nsymbols: [BTC/USDT:USDT]\ntimeframes: [4h, 1d]\nwarmup_bars: 1000\n",
+        encoding="utf-8",
+    )
+    loaded = load_settings(legacy_yaml, env_path=None)
+    assert loaded.research_basket == ResearchBasketConfig()
+
+    with pytest.raises(ValidationError):
+        ResearchBasketConfig(symbols=[])
+    with pytest.raises(ValidationError):
+        ResearchBasketConfig(timeframes=["99z"])
+    with pytest.raises(ValidationError):
+        ResearchBasketConfig(history_target_bars={"4h": 0})
+

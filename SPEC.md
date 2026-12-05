@@ -407,6 +407,26 @@ The codebase maintains a single shared infrastructure (`src/data`, `src/indicato
    - Goal: Surface `1h`/`4h` `B_BREAK_RETEST` setups alongside causal `1W` macro S/R zones and deterministic position sizing/SL levels via Telegram.
    - Gate: Explicit human-in-the-loop approval required; never treated as an autonomous positive-expectancy strategy unless the user's logged `TAKEN` vs. `SKIPPED` paper journal proves positive discretionary edge.
 
+### Track 1A Frozen Specification (`trend_breakout_v1` — Phase 3 PASSED)
+
+- **Scope:** 7 liquid OKX USDT perpetual futures (`BTC`, `ETH`, `SOL`, `BNB`, `XRP`, `LINK`, `AVAX`) on **`1d` closed candles only** (`00:00 UTC` evaluation, fill on next bar `open`).
+- **Frozen Parameters (Zero Adaptive Re-Optimization):**
+  - `entry_lookback (N) = 40` (`close[i] > max(high[i-40..i-1])` for LONG; `< min(low[i-40..i-1])` for SHORT)
+  - `macro_ema_period = 200` (causal `1d EMA 200`: LONG only if `close[i] > ema_200[i]`, SHORT only if `close[i] < ema_200[i]`)
+  - `atr_sl_mult (k) = 3.0` (`initial_sl = close[i] ± 3.0 * ATR_14[i]`, `min_sl_pct = 0.005`)
+  - `exit_mode = "donchian_half"` (`M = 20` causal monotonic trailing stop: `min(low[b-19..b])` for LONG / `max(high[b-19..b])` for SHORT; no fixed TP cap)
+- **Risk & Concurrency:** `risk_per_trade_pct = 0.01` (optional live/paper conservative cap `0.0075`), `max_leverage = 10.0`, `max_concurrent_positions_per_symbol = 1`.
+- **AI Filter Policy:** **Disabled by design** on Track 1A to preserve fat-tail breakout expectancy.
+- **Phase 3 Validation Result (3-Year OOS, 2023-12 to 2026-12, `Median Fixed N=40, k=3`):**
+  - **All trades (`incl. EOD`):** `115` trades, `Win% 49.6%`, `NetExpR +0.589R`, `NetPF 2.83` (`2.66` under `-0.01%/8h` Long funding stress), `Net +$8,088.71 (+80.89%)` (`+$7,396.73` stress), `MaxDD 14.88%` (`15.15%` stress), `Sharpe 1.15` (`1.09` stress), `7/7` coins profitable, all 4 calendar years positive, both LONG (`PF 2.50`) and SHORT (`PF 3.00`) profitable.
+  - **Closed-only (`ex-EOD`, `exit_reason != END_OF_DATA`):**
+    - `Median Fixed (N=40, k=3)`: `108` trades, `Win% 46.3%`, `NetExpR +0.455R`, `NetPF 2.19` (`2.05` stress), `Net +$5,261.42 (+52.61%)` (`+$4,677.60` stress), `MaxDD 14.88%` (`15.15%` stress), `Sharpe 1.01` (`0.93` stress), `7/7` coins profitable — **PASS** on all 3 gates.
+    - `Adaptive WF` reference (`ex-EOD`): `158` trades, `Win% 41.1%`, `NetExpR +0.284R`, `NetPF 1.81` (`1.72` stress), `Net +$4,776.18 (+47.76%)` (`+$4,253.83` stress), `MaxDD 11.02%` (`11.50%` stress), `Sharpe 0.96` (`0.89` stress), `7/7` coins profitable — **PASS** on all 3 gates.
+  - **Honesty Footnotes:**
+    1. Calendar year `2023` is partial: covers December 2023 only (`6` trades, `+$109.65`).
+    2. `7` of `115` trades were still open `END_OF_DATA` positions marked-to-market on `2026-12-05` (contributing `+$2,827.29` of `+$8,088.71`), and `funding_coverage_pct = 11.8%` (`6.7%` ex-EOD) due to OKX's ~3-month public REST funding retention window (missing 8h events are booked at `0.0`, never fabricated; conservative `-0.01%/8h` Long stress test reported alongside).
+  - **Status:** Eligible for Phase 5 paper trading & Telegram alerts (which provides true forward blind validation).
+
 ## 10. Phased Development Roadmap & Verification Gates
 
 Work strictly one phase at a time. Never advance until the current phase's exit gate is verified.

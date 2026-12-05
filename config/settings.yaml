@@ -114,3 +114,22 @@ backtest:
   max_concurrent_positions_per_symbol_tf: 1
   oos_split_ratio: 0.30
   limit_order_ttl_bars: 2
+
+# Isolated multi-asset research basket for Track 1A (trend_breakout_v1).
+# Keeps the default `symbols` and `history_target_bars` above unchanged for MWhalekiller parity.
+research_basket:
+  symbols:
+    - BTC/USDT:USDT
+    - ETH/USDT:USDT
+    - SOL/USDT:USDT
+    - BNB/USDT:USDT
+    - XRP/USDT:USDT
+    - LINK/USDT:USDT
+    - AVAX/USDT:USDT
+  timeframes:
+    - 4h
+    - 1d
+  history_target_bars:
+    4h: 8760  # ~4 years (4 * 365 * 6) for full 2024/2025/2026 walk-forward OOS coverage
+    1d: 1660  # ~4.5 years (~4y + 200d EMA-200 warmup)
+

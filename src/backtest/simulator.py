@@ -351,7 +351,7 @@ class _StreamState:
         return len(self.open_positions) + len(self.pending_market) + len(self.pending_limits)
 
 
-def _compute_position_sizing(
+def compute_position_sizing(
     *,
     current_equity: float,
     raw_entry: float,
@@ -372,7 +372,7 @@ def _compute_position_sizing(
     return initial_risk_usd, entry_notional_usd, entry_qty, effective_leverage, leverage_capped
 
 
-def _apply_adverse_slippage(
+def apply_adverse_slippage(
     price: float,
     direction: Direction,
     is_entry: bool,
@@ -386,6 +386,10 @@ def _apply_adverse_slippage(
         direction is Direction.SHORT and not is_entry
     )
     return price * (1.0 + slippage_pct) if is_buy else price * (1.0 - slippage_pct)
+
+
+_compute_position_sizing = compute_position_sizing
+_apply_adverse_slippage = apply_adverse_slippage
 
 
 def _resolve_limit_price(stream: StreamInput, bar_idx: int, signal: TradeSignal) -> float | None:

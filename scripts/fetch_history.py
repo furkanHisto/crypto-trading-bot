@@ -3,6 +3,7 @@
 Usage:
     python scripts/fetch_history.py
     python scripts/fetch_history.py --extended --incremental
+    python scripts/fetch_history.py --research-basket --incremental
     python scripts/fetch_history.py --config config/settings.yaml --bars 1000
 """
 
@@ -69,6 +70,7 @@ async def fetch_all_history(
     extended: bool = False,
     fetch_funding: bool = True,
     incremental: bool = False,
+    use_research_basket: bool = False,
 ) -> tuple[list[OHLCVFetchResult], list[FundingFetchResult]]:
     """Download historical OHLCV + funding rates for configured markets and persist to Parquet.
 
@@ -76,9 +78,16 @@ async def fetch_all_history(
     resumable sync:
       1. Forward catch-up from the newest stored timestamp to ``now_utc``.
       2. Backward backfill strictly before the oldest stored timestamp if ``len < target_bars``.
+
+    When ``use_research_basket=True``, defaults ``symbols``, ``timeframes``, and per-timeframe
+    bar targets to ``settings.research_basket`` (Track 1A multi-asset universe).
     """
-    active_symbols = symbols or settings.symbols
-    active_timeframes = timeframes or settings.timeframes
+    if use_research_basket:
+        active_symbols = symbols or settings.research_basket.symbols
+        active_timeframes = timeframes or settings.research_basket.timeframes
+    else:
+        active_symbols = symbols or settings.symbols
+        active_timeframes = timeframes or settings.timeframes
 
     ohlcv_results: list[OHLCVFetchResult] = []
     funding_results: list[FundingFetchResult] = []
@@ -89,11 +98,14 @@ async def fetch_all_history(
     ) as client:
         for symbol in active_symbols:
             for timeframe in active_timeframes:
-                bars = (
-                    target_bars
-                    if target_bars is not None
-                    else settings.target_bars_for_timeframe(timeframe, extended=extended)
-                )
+                if target_bars is not None:
+                    bars = target_bars
+                elif use_research_basket:
+                    bars = settings.research_basket.target_bars_for_timeframe(
+                        timeframe, fallback=settings.warmup_bars
+                    )
+                else:
+                    bars = settings.target_bars_for_timeframe(timeframe, extended=extended)
                 logger.info(
                     "Fetching %s %s from %s (target=%d closed bars, incremental=%s)...",
                     symbol,
@@ -386,6 +398,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Use per-timeframe extended targets from history_target_bars in config.",
     )
     parser.add_argument(
+        "--research-basket",
+        action="store_true",
+        help="Use Track 1A research_basket symbols, timeframes, and history_target_bars from config.",
+    )
+    parser.add_argument(
         "--no-funding",
         action="store_true",
         help="Skip downloading historical funding rates.",
@@ -420,6 +437,7 @@ def main(argv: list[str] | None = None) -> int:
             extended=args.extended,
             fetch_funding=not args.no_funding,
             incremental=args.incremental,
+            use_research_basket=args.research_basket,
         )
     )
 
