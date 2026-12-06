@@ -326,6 +326,51 @@ def upsert_funding_rates(
     return path, len(combined)
 
 
+ALLOWED_OKX_FUNDING_INTERVAL_HOURS: tuple[int, ...] = (1, 2, 4, 8)
+_FUNDING_JITTER_TOLERANCE_SECONDS = 60.0
+
+
+def _normalize_allowed_funding_intervals(
+    allowed_interval_hours: tuple[int, ...],
+) -> tuple[int, ...]:
+    cleaned = tuple(sorted({int(h) for h in allowed_interval_hours}))
+    if not cleaned:
+        raise ValueError("allowed_interval_hours must not be empty.")
+    for h in cleaned:
+        if h <= 0 or 24 % h != 0:
+            raise ValueError(
+                f"Invalid funding interval hour {h}: must be a positive integer dividing 24."
+            )
+    return cleaned
+
+
+def infer_funding_interval_hours(
+    df: pd.DataFrame | None,
+    *,
+    allowed_interval_hours: tuple[int, ...] = ALLOWED_OKX_FUNDING_INTERVAL_HOURS,
+    default_hours: int = 8,
+) -> int:
+    """Infer the dominant valid funding interval (hours) from a funding DataFrame."""
+    if df is None or len(df) < 2 or "timestamp" not in df.columns:
+        return int(default_hours)
+    allowed = _normalize_allowed_funding_intervals(allowed_interval_hours)
+    allowed_set = set(allowed)
+    ts = pd.to_datetime(df["timestamp"], utc=True).sort_values()
+    diffs_sec = ts.diff().dt.total_seconds().dropna().to_numpy(dtype=np.float64)
+    valid_hours: list[int] = []
+    for sec in diffs_sec:
+        if sec <= 0.0:
+            continue
+        nearest_h = round(sec / 3_600.0)
+        if nearest_h in allowed_set and abs(sec - nearest_h * 3_600.0) <= _FUNDING_JITTER_TOLERANCE_SECONDS:
+            valid_hours.append(int(nearest_h))
+    if not valid_hours:
+        return int(default_hours)
+    med = float(np.median(valid_hours))
+    candidates = sorted(set(valid_hours))
+    return min(candidates, key=lambda h: (abs(h - med), -h))
+
+
 @dataclass
 class FundingValidationReport:
     """Structured integrity report for a historical perpetual funding-rate dataset."""
@@ -341,16 +386,32 @@ class FundingValidationReport:
     last_timestamp: pd.Timestamp | None = None
     min_rate: float | None = None
     max_rate: float | None = None
+    observed_intervals_hours: list[int] = field(default_factory=list)
 
 
 def validate_funding_dataframe(
     df: pd.DataFrame,
     expected_interval_hours: int = 8,
     max_abs_rate: float = 0.10,
+    allowed_interval_hours: tuple[int, ...] = ALLOWED_OKX_FUNDING_INTERVAL_HOURS,
 ) -> FundingValidationReport:
-    """Validate UTC ordering, deduplication, finite numeric rates, and 8h interval gaps."""
+    """Validate UTC ordering, deduplication, finite numeric rates, and variable OKX intervals.
+
+    Accepts valid positive integer hour intervals dividing 24 (default ``(1, 2, 4, 8)``) so
+    symbols with dynamic 4h/1h funding cadences (e.g. ``ZEC/USDT:USDT`` on OKX) validate
+    cleanly without breaking 8h gap-detection parity for Track 1A.
+    """
+    allowed = _normalize_allowed_funding_intervals(allowed_interval_hours)
+    allowed_set = set(allowed)
+    max_allowed_h = allowed[-1]
+    if expected_interval_hours <= 0 or 24 % expected_interval_hours != 0:
+        raise ValueError(
+            f"expected_interval_hours must be a positive integer dividing 24, got {expected_interval_hours}."
+        )
+
     errors: list[str] = []
     gaps: list[CandleGap] = []
+    observed_intervals_hours: list[int] = []
 
     if df.empty:
         return FundingValidationReport(
@@ -403,33 +464,80 @@ def validate_funding_dataframe(
             f"(min={min_rate:.4%}, max={max_rate:.4%})."
         )
 
-    interval = timedelta(hours=expected_interval_hours)
     if len(df) >= 2 and isinstance(ts.dtype, pd.DatetimeTZDtype):
-        ordered_ts = ts if is_monotonic else ts.sort_values()
-        # Tolerance of 60s handles exchange millisecond jitter around 00:00/08:00/16:00 UTC.
-        tolerance = timedelta(seconds=60)
-        diffs = ordered_ts.diff()
-        gap_mask = diffs > (interval + tolerance)
-        if gap_mask.any():
-            for idx in ordered_ts.index[gap_mask]:
-                pos = ordered_ts.index.get_loc(idx)
-                prev_ts = ordered_ts.iloc[pos - 1]
-                curr_ts = ordered_ts.iloc[pos]
-                missing = round((curr_ts - prev_ts) / interval) - 1
-                if missing > 0:
+        ordered_ts = (ts if is_monotonic else ts.sort_values()).reset_index(drop=True)
+        diffs_sec = ordered_ts.diff().dt.total_seconds().to_numpy(dtype=np.float64)
+
+        valid_hours: list[int] = []
+        for sec in diffs_sec[1:]:
+            if not np.isfinite(sec) or sec <= 0.0:
+                continue
+            nearest_h = round(sec / 3_600.0)
+            if (
+                nearest_h in allowed_set
+                and abs(sec - nearest_h * 3_600.0) <= _FUNDING_JITTER_TOLERANCE_SECONDS
+            ):
+                valid_hours.append(int(nearest_h))
+
+        observed_intervals_hours = sorted(set(valid_hours))
+        if valid_hours:
+            med_h = float(np.median(valid_hours))
+            gap_step_h = min(observed_intervals_hours, key=lambda h: (abs(h - med_h), -h))
+        else:
+            gap_step_h = int(expected_interval_hours)
+        gap_step_delta = timedelta(hours=gap_step_h)
+
+        unexpected_msgs: list[str] = []
+        max_allowed_sec = max_allowed_h * 3_600.0 + _FUNDING_JITTER_TOLERANCE_SECONDS
+
+        for pos in range(1, len(ordered_ts)):
+            sec = float(diffs_sec[pos])
+            if not np.isfinite(sec) or sec <= 0.0:
+                continue
+            nearest_h = round(sec / 3_600.0)
+            is_near_whole_h = abs(sec - nearest_h * 3_600.0) <= _FUNDING_JITTER_TOLERANCE_SECONDS
+            if is_near_whole_h and nearest_h in allowed_set:
+                continue
+
+            prev_ts = ordered_ts.iloc[pos - 1]
+            curr_ts = ordered_ts.iloc[pos]
+            if sec > max_allowed_sec:
+                missing = max(1, round(sec / (gap_step_h * 3_600.0)) - 1)
+                gaps.append(
+                    CandleGap(
+                        expected_start=prev_ts + gap_step_delta,
+                        actual_next=curr_ts,
+                        missing_bars=missing,
+                    )
+                )
+            else:
+                if is_near_whole_h and nearest_h > gap_step_h and nearest_h % gap_step_h == 0:
+                    missing = (nearest_h // gap_step_h) - 1
                     gaps.append(
                         CandleGap(
-                            expected_start=prev_ts + interval,
+                            expected_start=prev_ts + gap_step_delta,
                             actual_next=curr_ts,
                             missing_bars=missing,
                         )
                     )
-            if gaps:
-                total_missing = sum(g.missing_bars for g in gaps)
-                errors.append(
-                    f"Detected {len(gaps)} funding gap(s) totaling {total_missing} missing "
-                    f"{expected_interval_hours}h record(s)."
-                )
+                else:
+                    unexpected_msgs.append(
+                        f"{sec / 3_600.0:.2f}h ({prev_ts.isoformat()} -> {curr_ts.isoformat()})"
+                    )
+
+        if gaps:
+            total_missing = sum(g.missing_bars for g in gaps)
+            errors.append(
+                f"Detected {len(gaps)} funding gap(s) totaling {total_missing} missing "
+                f"{gap_step_h}h record(s)."
+            )
+        if unexpected_msgs:
+            preview = ", ".join(unexpected_msgs[:3])
+            extra = f" (+{len(unexpected_msgs) - 3} more)" if len(unexpected_msgs) > 3 else ""
+            errors.append(
+                f"Detected {len(unexpected_msgs)} invalid funding interval(s) outside "
+                f"{list(allowed)}h: {preview}{extra}."
+            )
 
     first_ts = ts.iloc[0] if len(df) > 0 and isinstance(ts.dtype, pd.DatetimeTZDtype) else None
     last_ts = ts.iloc[-1] if len(df) > 0 and isinstance(ts.dtype, pd.DatetimeTZDtype) else None
@@ -446,4 +554,5 @@ def validate_funding_dataframe(
         last_timestamp=last_ts,
         min_rate=min_rate,
         max_rate=max_rate,
+        observed_intervals_hours=observed_intervals_hours,
     )

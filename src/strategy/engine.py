@@ -499,6 +499,10 @@ class StrategyEngine:
                 or pd.isna(atr_14)
                 or float(atr_14) <= 0.0
                 or pd.isna(band_state_raw)
+                or (
+                    self.strategy_config.require_ema200_warmup
+                    and pd.isna(row.get("ema_200"))
+                )
             ):
                 continue
 
@@ -986,6 +990,10 @@ class StrategyEngine:
             or pd.isna(latest["atr_14"])
             or float(latest["atr_14"]) <= 0.0
             or bool(latest["is_choppy"])
+            or (
+                self.strategy_config.require_ema200_warmup
+                and pd.isna(latest.get("ema_200"))
+            )
         ):
             return None
 

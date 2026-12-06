@@ -92,6 +92,7 @@ class FundingSchedule:
         runner_notional_usd: float,
         tp1_hit: bool,
         tp1_ns: int | None,
+        step_hours: int = 8,
     ) -> tuple[float, int, int, int]:
         """Compute exact net funding PnL over ``(entry_ns, exit_ns]``.
 
@@ -103,13 +104,20 @@ class FundingSchedule:
               - Uses ``100%`` notional for ``t_f <= tp1_ns`` (or no TP1) and ``50%``
                 (``runner_notional_usd``) for ``t_f > tp1_ns``.
         """
+        if step_hours < 1:
+            raise ValueError(f"step_hours must be >= 1, got {step_hours}.")
         if exit_ns <= entry_ns or entry_notional_usd <= 0.0:
             return 0.0, 0, 0, 0
 
-        first_exp = ((entry_ns // _FUNDING_STEP_NS) + 1) * _FUNDING_STEP_NS
-        last_exp = (exit_ns // _FUNDING_STEP_NS) * _FUNDING_STEP_NS
+        step_ns = (
+            _FUNDING_STEP_NS
+            if step_hours == 8
+            else int(step_hours) * 3_600 * 1_000_000_000
+        )
+        first_exp = ((entry_ns // step_ns) + 1) * step_ns
+        last_exp = (exit_ns // step_ns) * step_ns
         expected = (
-            int((last_exp - first_exp) // _FUNDING_STEP_NS) + 1
+            int((last_exp - first_exp) // step_ns) + 1
             if first_exp <= last_exp
             else 0
         )

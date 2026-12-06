@@ -652,8 +652,13 @@ class CCXTExchangeClient(ExchangeClient):
                     sorted_ts = sorted(records_by_ts)
                     if len(sorted_ts) >= 2:
                         diffs = [b - a for a, b in itertools.pairwise(sorted_ts) if b > a]
-                        if diffs:
-                            interval_ms = int(pd.Series(diffs).median())
+                        valid_diffs = [d for d in diffs if d >= 3_540_000]
+                        if valid_diffs:
+                            # Use min observed >=1h step so dynamic 4h/1h regimes never skip rows.
+                            interval_ms = max(
+                                3_600_000,
+                                min(8 * 3_600_000, int(min(valid_diffs))),
+                            )
             else:
                 oldest_ts = int(before_ts_ms)
 
@@ -751,6 +756,18 @@ class CCXTExchangeClient(ExchangeClient):
                         break
 
                     oldest_ts = min(older_ts)
+                    if len(older_ts) >= 2:
+                        sorted_older = sorted(set(older_ts))
+                        page_diffs = [
+                            b - a
+                            for a, b in itertools.pairwise(sorted_older)
+                            if (b - a) >= 3_540_000
+                        ]
+                        if page_diffs:
+                            interval_ms = max(
+                                3_600_000,
+                                min(8 * 3_600_000, int(min(page_diffs))),
+                            )
                     if page_num % 10 == 0:
                         logger.info(
                             "[%s] %s funding backward progress: %d/%d rows (oldest=%s)",

@@ -159,6 +159,73 @@ track1a:
     - LINK/USDT:USDT
     - AVAX/USDT:USDT
 
+# Phase 5B: Track 2 (mwhalekiller_scanner_v1) 24/7 auto-paper engine + optional review tagging.
+# Shares the SQLite ledger and Telegram notifier stack strictly isolated by `strategy_id`.
+track2:
+  strategy_id: mwhalekiller_scanner_v1
+  symbols:
+    - BTC/USDT:USDT
+    - ETH/USDT:USDT
+    - SOL/USDT:USDT
+    - ZEC/USDT:USDT
+  execution_timeframes:
+    - timeframe: 4h
+      priority: 1
+      risk_per_trade_pct: 0.01
+      min_sl_pct: 0.0050
+      silent: false
+      require_htf_alignment: []
+    - timeframe: 1h
+      priority: 2
+      risk_per_trade_pct: 0.0075
+      min_sl_pct: 0.0050
+      silent: false
+      require_htf_alignment: []
+    - timeframe: 15m
+      priority: 3
+      risk_per_trade_pct: 0.005
+      min_sl_pct: 0.0035
+      silent: true
+      require_htf_alignment:
+        - 1h
+        - 4h
+  macro_sr_timeframes:
+    - 1d
+    - 1w
+  macro_pivot_left: 4
+  macro_pivot_right: 4
+  macro_sr_cluster_atr_tolerance: 0.35
+  macro_sr_max_zone_breaches: 3
+  macro_sr_max_age_bars:
+    1d: 180
+    1w: 104
+  macro_min_1d_bars: 14
+  macro_min_1w_bars: 14
+  allowed_setup_types:
+    - B_BREAK_RETEST
+    - A_DOUBLE
+    - A_SINGLE
+  require_ema200_warmup: true
+  require_15m_htf_non_choppy: false
+  initial_equity_usd: 10000.0
+  max_leverage: 10.0
+  max_concurrent_positions_per_symbol: 1
+  taker_fee_pct: 0.0005
+  maker_fee_pct: 0.0002
+  slippage_pct: 0.0002
+  tp1_partial_pct: 0.50
+  breakeven_fee_buffer_pct: 0.0012
+  runner_band_invalidation_exit: true
+  enable_inline_review_buttons: true
+  send_daily_heartbeat: true
+  heartbeat_utc_hour: 0
+  sync_warmup_bars:
+    15m: 600
+    1h: 600
+    4h: 600
+    1d: 365
+    1w: 200
+
 # Shared SQLite paper-trading ledger (stored under git-ignored /data/).
 paper_trading:
   db_path: data/state/bot_state.db
@@ -167,7 +234,7 @@ paper_trading:
 # Shared Telegram alert notifier (default safely disabled).
 # Secrets (TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID) are read strictly from OS env / .env, never YAML.
 telegram:
-  enabled: false
+  enabled: true
   timeout_seconds: 10.0
   parse_mode: HTML
   send_heartbeat: true

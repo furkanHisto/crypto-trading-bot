@@ -438,10 +438,23 @@ Phase 5 transitions validated infrastructure into forward blind paper trading an
   - Read-only `open[i + 1]` lookup on the newly opened running bar via `fetch_open_candle_open_price()` (unclosed candles are **never** written to Parquet), with explicit `SIGNAL_CLOSE_FALLBACK` logging if unavailable.
   - Emits `ENTRY_CONFIRMED`, `STOP_TRAILED`, `POSITION_CLOSED`, and `DAILY_HEARTBEAT` alerts **after** atomic SQLite commit (`BEGIN IMMEDIATE`) so a Telegram outage can never corrupt paper state. Secrets (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`) are read strictly from environment variables / `.env` (existing OS env vars always take precedence; never stored in YAML or git).
 
-- **Phase 5B — Track 2 Discretionary Scanner & Paper Journal (`strategy_id = "mwhalekiller_scanner_v1"`, deferred):**
-  - Built directly on top of the Phase 5A shared SQLite ledger and Telegram layer (no duplicated DB or notifier stack).
-  - Surfaces `1h`/`4h` `B_BREAK_RETEST` setups alongside causal `1W` macro S/R zones (including discretionary watchlist symbols such as `ZEC/USDT:USDT`) with deterministic SL and sizing levels.
-  - Adds human-in-the-loop inline Telegram `TAKEN` / `SKIPPED` journal logging; requires fixing the known `ema_200` `NaN` warmup guard in `src/strategy/engine.py` before activation.
+- **Phase 5B — Track 2 Auto-Paper Engine & Discretionary Review Journal (`strategy_id = "mwhalekiller_scanner_v1"`):**
+  - Built directly on top of the Phase 5A shared SQLite ledger (`PRAGMA user_version = 2`, lossless migration from v1) and Telegram notifier stack — strictly isolated from Track 1A via `strategy_id` with its own virtual `initial_equity_usd=10000.0` (read-only exchange access; **zero live order execution**).
+  - **Watchlist:** `BTC/USDT:USDT`, `ETH/USDT:USDT`, `SOL/USDT:USDT`, `ZEC/USDT:USDT`. Supports variable OKX perpetual funding intervals (`1h`, `2h`, `4h`, `8h` — positive integer hours dividing 24, strictly ascending, 0 duplicates, 0 NaN/inf) so `ZEC/USDT:USDT` (`4h` / dynamic `1h`) validates and accrues cleanly without breaking Track 1A `8h` compatibility.
+  - **Execution Timeframes & Strict Priority Ladder (`4h > 1h > 15m`):**
+    - `4h` (priority `1`): `risk_per_trade_pct=0.01` (`1.0%`), `min_sl_pct=0.0050`, normal Telegram notification (`silent=false`).
+    - `1h` (priority `2`): `risk_per_trade_pct=0.0075` (`0.75%`), `min_sl_pct=0.0050`, normal Telegram notification (`silent=false`).
+    - `15m` (priority `3`): `risk_per_trade_pct=0.005` (`0.5%`), `min_sl_pct=0.0035`, silent Telegram notification (`silent=true` / `disable_notification=True`, `[LOW PRIO · 15m]`), **mandatory causal HTF alignment** (`htf_1h_band_state == direction` and `htf_4h_band_state == direction` on closed bars `<= signal_bar_close_time_utc`).
+    - Reuses canonical `src/indicators/mwhalekiller.py` and `src/strategy/engine.py` (with `require_ema200_warmup=true` enabled on Track 2 to block `< 200`-bar `NaN` warmup signals). Logs all valid setups by default (`allowed_setup_types=["B_BREAK_RETEST", "A_DOUBLE", "A_SINGLE"]`, configurable) tagged by `setup_type` for segmented forward analysis.
+    - Enforces `UNIQUE(strategy_id, symbol)` (`max_concurrent_positions_per_symbol = 1` across all timeframes): when `4h` or `1h` is already open or opens in the same cycle, lower-priority candidate signals on the same symbol are recorded as `SKIPPED_CONCURRENT` without Telegram alert spam.
+  - **Causal `1D` / `1W` Macro S/R Context (`src/structure/macro_sr.py`):**
+    - Deterministic `left=4, right=4` swing pivots on closed `1d` and `1w` candles (visible strictly after closing bar `pivot + 4`), joined causally with `htf_close_time_utc <= ltf_close_time_utc` (`0%` look-ahead bias).
+    - Records nearest macro support/resistance distances in alert context and `signals.metadata_json`; gracefully handles shorter OKX listings (e.g. `ZEC` `1w`) without crashing via an explicit `limited_1w_history` flag.
+  - **24/7 Auto-Paper Execution & Full `simulator.py` Exit Parity:**
+    - Every valid setup automatically opens a paper position in SQLite without ever blocking on user input, managing open positions chronologically on the smallest available closed bars (`15m`, pessimistic `SL`-before-`TP1` and `BE_STOP`-before-`TP2`): `50%` maker partial at `TP1` (`0` slippage), move stop to `BE + breakeven_fee_buffer_pct`, runner exit at `TP2` maker or closed-bar `entry_tf` band invalidation (evaluated strictly on the position's own `entry_tf` close), verified by the `<= 1e-9` net-PnL accounting identity.
+  - **Optional Human Review Tagging (`UNREVIEWED` / `TAKEN` / `SKIPPED`):**
+    - Inline Telegram `TAKEN` / `SKIPPED` buttons attached to entry alerts; non-blocking callback polling (`--poll-tags`, idempotent via `telegram_update_offset`) updates `user_decision` atomically across `signals`, `paper_positions`, and `paper_trades` for independent performance reporting (`All Auto-Paper` vs `TAKEN-only` vs `SKIPPED-only` vs `UNREVIEWED`).
+    - *Honesty Rule:* The Phase 3 blind 30% OOS slice for MWhalekiller remains spent and is never reused for tuning; Track 2 collects fresh forward blind paper data.
 
 ## 10. Phased Development Roadmap & Verification Gates
 

@@ -24,8 +24,27 @@ from pathlib import Path
 from types import TracebackType
 from typing import Any, Self
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 PORTFOLIO_SCOPE_SYMBOL = "*"
+TELEGRAM_UPDATE_OFFSET_KEY = "telegram_update_offset"
+
+USER_DECISION_UNREVIEWED = "UNREVIEWED"
+USER_DECISION_TAKEN = "TAKEN"
+USER_DECISION_SKIPPED = "SKIPPED"
+VALID_USER_DECISIONS: tuple[str, ...] = (
+    USER_DECISION_UNREVIEWED,
+    USER_DECISION_TAKEN,
+    USER_DECISION_SKIPPED,
+)
+
+
+def _validate_user_decision(value: str) -> str:
+    norm = value.strip().upper()
+    if norm not in VALID_USER_DECISIONS:
+        raise ValueError(
+            f"Invalid user_decision '{value}'. Allowed: {list(VALID_USER_DECISIONS)}."
+        )
+    return norm
 
 
 def format_utc_iso(dt: datetime) -> str:
@@ -72,6 +91,11 @@ class SignalRecord:
     fill_source: str | None = None
     metadata_json: str | None = None
     created_at_utc: datetime | None = None
+    setup_type: str | None = None
+    priority_rank: int | None = None
+    user_decision: str = USER_DECISION_UNREVIEWED
+    user_decision_at_utc: datetime | None = None
+    telegram_message_id: int | None = None
 
 
 @dataclass
@@ -114,6 +138,19 @@ class PaperPositionRecord:
     funding_events_missing: int = 0
     opened_at_utc: datetime | None = None
     updated_at_utc: datetime | None = None
+    setup_type: str | None = None
+    priority_rank: int | None = None
+    tp1_price: float | None = None
+    tp2_price: float | None = None
+    tp1_hit: bool = False
+    tp1_time_utc: datetime | None = None
+    tp1_qty: float = 0.0
+    tp1_fee_usd: float = 0.0
+    tp1_realized_equity_delta: float = 0.0
+    be_stop_price: float | None = None
+    user_decision: str = USER_DECISION_UNREVIEWED
+    user_decision_at_utc: datetime | None = None
+    telegram_message_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -160,6 +197,15 @@ class PaperTradeRecord:
     funding_events_matched: int = 0
     funding_events_missing: int = 0
     closed_at_utc: datetime | None = None
+    setup_type: str | None = None
+    priority_rank: int | None = None
+    tp1_price: float | None = None
+    tp2_price: float | None = None
+    tp1_hit: bool = False
+    tp1_time_utc: datetime | None = None
+    user_decision: str = USER_DECISION_UNREVIEWED
+    user_decision_at_utc: datetime | None = None
+    telegram_message_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -216,12 +262,22 @@ _SCHEMA_STATEMENTS: tuple[str, ...] = (
         fill_source TEXT,
         metadata_json TEXT,
         created_at_utc TEXT NOT NULL,
+        setup_type TEXT,
+        priority_rank INTEGER,
+        user_decision TEXT NOT NULL DEFAULT 'UNREVIEWED'
+            CHECK (user_decision IN ('UNREVIEWED', 'TAKEN', 'SKIPPED')),
+        user_decision_at_utc TEXT,
+        telegram_message_id INTEGER,
         UNIQUE(strategy_id, symbol, timeframe, signal_bar_close_time_utc)
     )
     """,
     """
     CREATE INDEX IF NOT EXISTS idx_signals_strategy_symbol
     ON signals (strategy_id, symbol, signal_bar_close_time_utc)
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_signals_strategy_sigid
+    ON signals (strategy_id, signal_id)
     """,
     """
     CREATE TABLE IF NOT EXISTS paper_positions (
@@ -262,6 +318,20 @@ _SCHEMA_STATEMENTS: tuple[str, ...] = (
         last_managed_bar_close_utc TEXT NOT NULL,
         opened_at_utc TEXT NOT NULL,
         updated_at_utc TEXT NOT NULL,
+        setup_type TEXT,
+        priority_rank INTEGER,
+        tp1_price REAL,
+        tp2_price REAL,
+        tp1_hit INTEGER NOT NULL DEFAULT 0 CHECK (tp1_hit IN (0, 1)),
+        tp1_time_utc TEXT,
+        tp1_qty REAL NOT NULL DEFAULT 0.0,
+        tp1_fee_usd REAL NOT NULL DEFAULT 0.0,
+        tp1_realized_equity_delta REAL NOT NULL DEFAULT 0.0,
+        be_stop_price REAL,
+        user_decision TEXT NOT NULL DEFAULT 'UNREVIEWED'
+            CHECK (user_decision IN ('UNREVIEWED', 'TAKEN', 'SKIPPED')),
+        user_decision_at_utc TEXT,
+        telegram_message_id INTEGER,
         UNIQUE(strategy_id, symbol),
         UNIQUE(strategy_id, signal_id)
     )
@@ -309,6 +379,16 @@ _SCHEMA_STATEMENTS: tuple[str, ...] = (
         funding_events_matched INTEGER NOT NULL DEFAULT 0,
         funding_events_missing INTEGER NOT NULL DEFAULT 0,
         closed_at_utc TEXT NOT NULL,
+        setup_type TEXT,
+        priority_rank INTEGER,
+        tp1_price REAL,
+        tp2_price REAL,
+        tp1_hit INTEGER NOT NULL DEFAULT 0 CHECK (tp1_hit IN (0, 1)),
+        tp1_time_utc TEXT,
+        user_decision TEXT NOT NULL DEFAULT 'UNREVIEWED'
+            CHECK (user_decision IN ('UNREVIEWED', 'TAKEN', 'SKIPPED')),
+        user_decision_at_utc TEXT,
+        telegram_message_id INTEGER,
         UNIQUE(strategy_id, signal_id)
     )
     """,
@@ -353,7 +433,66 @@ _SCHEMA_STATEMENTS: tuple[str, ...] = (
         PRIMARY KEY (strategy_id, symbol, timeframe)
     )
     """,
+    """
+    CREATE TABLE IF NOT EXISTS kv_state (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL,
+        updated_at_utc TEXT NOT NULL
+    )
+    """,
 )
+
+_USER_DECISION_COL_SQL = (
+    "TEXT NOT NULL DEFAULT 'UNREVIEWED' "
+    "CHECK (user_decision IN ('UNREVIEWED', 'TAKEN', 'SKIPPED'))"
+)
+
+_V2_MIGRATION_COLUMNS: dict[str, tuple[tuple[str, str], ...]] = {
+    "signals": (
+        ("setup_type", "TEXT"),
+        ("priority_rank", "INTEGER"),
+        ("user_decision", _USER_DECISION_COL_SQL),
+        ("user_decision_at_utc", "TEXT"),
+        ("telegram_message_id", "INTEGER"),
+    ),
+    "paper_positions": (
+        ("setup_type", "TEXT"),
+        ("priority_rank", "INTEGER"),
+        ("tp1_price", "REAL"),
+        ("tp2_price", "REAL"),
+        ("tp1_hit", "INTEGER NOT NULL DEFAULT 0 CHECK (tp1_hit IN (0, 1))"),
+        ("tp1_time_utc", "TEXT"),
+        ("tp1_qty", "REAL NOT NULL DEFAULT 0.0"),
+        ("tp1_fee_usd", "REAL NOT NULL DEFAULT 0.0"),
+        ("tp1_realized_equity_delta", "REAL NOT NULL DEFAULT 0.0"),
+        ("be_stop_price", "REAL"),
+        ("user_decision", _USER_DECISION_COL_SQL),
+        ("user_decision_at_utc", "TEXT"),
+        ("telegram_message_id", "INTEGER"),
+    ),
+    "paper_trades": (
+        ("setup_type", "TEXT"),
+        ("priority_rank", "INTEGER"),
+        ("tp1_price", "REAL"),
+        ("tp2_price", "REAL"),
+        ("tp1_hit", "INTEGER NOT NULL DEFAULT 0 CHECK (tp1_hit IN (0, 1))"),
+        ("tp1_time_utc", "TEXT"),
+        ("user_decision", _USER_DECISION_COL_SQL),
+        ("user_decision_at_utc", "TEXT"),
+        ("telegram_message_id", "INTEGER"),
+    ),
+}
+
+
+def _ensure_v2_columns(conn: sqlite3.Connection) -> None:
+    """Losslessly add Phase 5B (v2) columns onto existing v1 tables."""
+    for table, col_defs in _V2_MIGRATION_COLUMNS.items():
+        existing_cols = {
+            str(row["name"]) for row in conn.execute(f"PRAGMA table_info({table})").fetchall()
+        }
+        for col_name, col_sql in col_defs:
+            if col_name not in existing_cols:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {col_name} {col_sql}")
 
 
 class StateDB:
@@ -444,19 +583,21 @@ class StateDB:
                 self._tx_depth -= 1
 
     def initialize_schema(self) -> None:
-        """Create all tables and indexes idempotently and set ``PRAGMA user_version``."""
+        """Create/migrate all tables and indexes idempotently and set ``PRAGMA user_version``."""
         with self.transaction() as conn:
-            for stmt in _SCHEMA_STATEMENTS:
-                conn.execute(stmt)
             version_row = conn.execute("PRAGMA user_version").fetchone()
             current_ver = int(version_row[0]) if version_row is not None else 0
-            if current_ver == 0:
-                conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
-            elif current_ver > SCHEMA_VERSION:
+            if current_ver > SCHEMA_VERSION:
                 raise RuntimeError(
                     f"SQLite schema user_version={current_ver} is newer than supported "
                     f"version {SCHEMA_VERSION}."
                 )
+            for stmt in _SCHEMA_STATEMENTS:
+                conn.execute(stmt)
+            if current_ver < 2:
+                _ensure_v2_columns(conn)
+            if current_ver != SCHEMA_VERSION:
+                conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
     def schema_version(self) -> int:
         row = self.connection.execute("PRAGMA user_version").fetchone()
@@ -605,6 +746,12 @@ class StateDB:
         """
         verb = "INSERT OR IGNORE" if ignore_duplicate else "INSERT"
         created_iso = format_utc_iso(record.created_at_utc or _utc_now())
+        decision = _validate_user_decision(record.user_decision)
+        decision_iso = (
+            format_utc_iso(record.user_decision_at_utc)
+            if record.user_decision_at_utc is not None
+            else None
+        )
         with self.transaction() as conn:
             cur = conn.execute(
                 f"""
@@ -612,8 +759,10 @@ class StateDB:
                     strategy_id, signal_id, symbol, timeframe,
                     signal_bar_close_time_utc, direction,
                     close_price, donchian_level, atr_14, initial_sl,
-                    macro_regime, outcome, fill_source, metadata_json, created_at_utc
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    macro_regime, outcome, fill_source, metadata_json, created_at_utc,
+                    setup_type, priority_rank, user_decision, user_decision_at_utc,
+                    telegram_message_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     record.strategy_id,
@@ -631,6 +780,15 @@ class StateDB:
                     record.fill_source,
                     record.metadata_json,
                     created_iso,
+                    record.setup_type,
+                    int(record.priority_rank) if record.priority_rank is not None else None,
+                    decision,
+                    decision_iso,
+                    (
+                        int(record.telegram_message_id)
+                        if record.telegram_message_id is not None
+                        else None
+                    ),
                 ),
             )
             return cur.rowcount == 1
@@ -692,6 +850,13 @@ class StateDB:
         updated_iso = (
             format_utc_iso(record.updated_at_utc) if record.updated_at_utc is not None else now_iso
         )
+        decision = _validate_user_decision(record.user_decision)
+        decision_iso = (
+            format_utc_iso(record.user_decision_at_utc)
+            if record.user_decision_at_utc is not None
+            else None
+        )
+        tp1_iso = format_utc_iso(record.tp1_time_utc) if record.tp1_time_utc is not None else None
         with self.transaction() as conn:
             conn.execute(
                 """
@@ -707,7 +872,11 @@ class StateDB:
                     entry_fee_usd, entry_slippage_usd,
                     accrued_funding_usd, funding_events_expected,
                     funding_events_matched, funding_events_missing,
-                    last_managed_bar_close_utc, opened_at_utc, updated_at_utc
+                    last_managed_bar_close_utc, opened_at_utc, updated_at_utc,
+                    setup_type, priority_rank, tp1_price, tp2_price,
+                    tp1_hit, tp1_time_utc, tp1_qty, tp1_fee_usd,
+                    tp1_realized_equity_delta, be_stop_price,
+                    user_decision, user_decision_at_utc, telegram_message_id
                 ) VALUES (
                     ?, ?, ?, ?, ?,
                     ?, ?, ?, ?,
@@ -719,6 +888,10 @@ class StateDB:
                     ?, ?, ?, ?,
                     ?, ?,
                     ?, ?,
+                    ?, ?,
+                    ?, ?, ?,
+                    ?, ?, ?, ?,
+                    ?, ?, ?, ?,
                     ?, ?,
                     ?, ?, ?
                 )
@@ -760,11 +933,29 @@ class StateDB:
                     format_utc_iso(record.last_managed_bar_close_utc),
                     opened_iso,
                     updated_iso,
+                    record.setup_type,
+                    int(record.priority_rank) if record.priority_rank is not None else None,
+                    float(record.tp1_price) if record.tp1_price is not None else None,
+                    float(record.tp2_price) if record.tp2_price is not None else None,
+                    1 if record.tp1_hit else 0,
+                    tp1_iso,
+                    float(record.tp1_qty),
+                    float(record.tp1_fee_usd),
+                    float(record.tp1_realized_equity_delta),
+                    float(record.be_stop_price) if record.be_stop_price is not None else None,
+                    decision,
+                    decision_iso,
+                    (
+                        int(record.telegram_message_id)
+                        if record.telegram_message_id is not None
+                        else None
+                    ),
                 ),
             )
 
     def update_open_position(self, record: PaperPositionRecord) -> None:
         updated_iso = format_utc_iso(record.updated_at_utc or _utc_now())
+        tp1_iso = format_utc_iso(record.tp1_time_utc) if record.tp1_time_utc is not None else None
         with self.transaction() as conn:
             cur = conn.execute(
                 """
@@ -778,6 +969,12 @@ class StateDB:
                     funding_events_matched = ?,
                     funding_events_missing = ?,
                     last_managed_bar_close_utc = ?,
+                    tp1_hit = ?,
+                    tp1_time_utc = ?,
+                    tp1_qty = ?,
+                    tp1_fee_usd = ?,
+                    tp1_realized_equity_delta = ?,
+                    be_stop_price = ?,
                     updated_at_utc = ?
                 WHERE strategy_id = ? AND symbol = ? AND signal_id = ?
                 """,
@@ -791,6 +988,12 @@ class StateDB:
                     int(record.funding_events_matched),
                     int(record.funding_events_missing),
                     format_utc_iso(record.last_managed_bar_close_utc),
+                    1 if record.tp1_hit else 0,
+                    tp1_iso,
+                    float(record.tp1_qty),
+                    float(record.tp1_fee_usd),
+                    float(record.tp1_realized_equity_delta),
+                    float(record.be_stop_price) if record.be_stop_price is not None else None,
                     updated_iso,
                     record.strategy_id,
                     record.symbol,
@@ -802,6 +1005,110 @@ class StateDB:
                     f"Expected 1 open position row for ({record.strategy_id}, {record.symbol}, "
                     f"{record.signal_id}), updated {cur.rowcount}."
                 )
+
+    def _insert_trade_row(
+        self,
+        conn: sqlite3.Connection,
+        trade: PaperTradeRecord,
+        closed_iso: str,
+    ) -> None:
+        decision = _validate_user_decision(trade.user_decision)
+        decision_iso = (
+            format_utc_iso(trade.user_decision_at_utc)
+            if trade.user_decision_at_utc is not None
+            else None
+        )
+        tp1_iso = format_utc_iso(trade.tp1_time_utc) if trade.tp1_time_utc is not None else None
+        conn.execute(
+            """
+            INSERT INTO paper_trades (
+                strategy_id, signal_id, symbol, timeframe, direction,
+                exit_mode, entry_lookback, atr_sl_mult, macro_ema_period,
+                signal_bar_close_time_utc, entry_time_utc, exit_time_utc, hold_hours,
+                signal_close_price, entry_price, fill_price, fill_source,
+                initial_sl, final_stop, raw_exit_price, exit_fill_price,
+                equity_at_entry_usd, effective_risk_pct, initial_risk_usd,
+                notional_usd, qty, effective_leverage, leverage_capped,
+                exit_reason, gross_pnl_usd, slippage_usd, fees_usd,
+                funding_pnl_usd, net_pnl_usd, r_multiple, equity_after_exit_usd,
+                funding_events_expected, funding_events_matched, funding_events_missing,
+                closed_at_utc,
+                setup_type, priority_rank, tp1_price, tp2_price,
+                tp1_hit, tp1_time_utc, user_decision, user_decision_at_utc,
+                telegram_message_id
+            ) VALUES (
+                ?, ?, ?, ?, ?,
+                ?, ?, ?, ?,
+                ?, ?, ?, ?,
+                ?, ?, ?, ?,
+                ?, ?, ?, ?,
+                ?, ?, ?,
+                ?, ?, ?, ?,
+                ?, ?, ?, ?,
+                ?, ?, ?, ?,
+                ?, ?, ?,
+                ?,
+                ?, ?, ?, ?,
+                ?, ?, ?, ?,
+                ?
+            )
+            """,
+            (
+                trade.strategy_id,
+                trade.signal_id,
+                trade.symbol,
+                trade.timeframe.strip().lower(),
+                trade.direction,
+                trade.exit_mode,
+                int(trade.entry_lookback),
+                float(trade.atr_sl_mult),
+                int(trade.macro_ema_period),
+                format_utc_iso(trade.signal_bar_close_time_utc),
+                format_utc_iso(trade.entry_time_utc),
+                format_utc_iso(trade.exit_time_utc),
+                float(trade.hold_hours),
+                float(trade.signal_close_price),
+                float(trade.entry_price),
+                float(trade.fill_price),
+                trade.fill_source,
+                float(trade.initial_sl),
+                float(trade.final_stop),
+                float(trade.raw_exit_price),
+                float(trade.exit_fill_price),
+                float(trade.equity_at_entry_usd),
+                float(trade.effective_risk_pct),
+                float(trade.initial_risk_usd),
+                float(trade.notional_usd),
+                float(trade.qty),
+                float(trade.effective_leverage),
+                1 if trade.leverage_capped else 0,
+                trade.exit_reason,
+                float(trade.gross_pnl_usd),
+                float(trade.slippage_usd),
+                float(trade.fees_usd),
+                float(trade.funding_pnl_usd),
+                float(trade.net_pnl_usd),
+                float(trade.r_multiple),
+                float(trade.equity_after_exit_usd),
+                int(trade.funding_events_expected),
+                int(trade.funding_events_matched),
+                int(trade.funding_events_missing),
+                closed_iso,
+                trade.setup_type,
+                int(trade.priority_rank) if trade.priority_rank is not None else None,
+                float(trade.tp1_price) if trade.tp1_price is not None else None,
+                float(trade.tp2_price) if trade.tp2_price is not None else None,
+                1 if trade.tp1_hit else 0,
+                tp1_iso,
+                decision,
+                decision_iso,
+                (
+                    int(trade.telegram_message_id)
+                    if trade.telegram_message_id is not None
+                    else None
+                ),
+            ),
+        )
 
     def close_position_to_trade(self, trade: PaperTradeRecord) -> None:
         """Atomically delete an open position and record its immutable closed trade row."""
@@ -819,153 +1126,13 @@ class StateDB:
                     f"Cannot close missing open position ({trade.strategy_id}, {trade.symbol}, "
                     f"{trade.signal_id}); deleted {del_cur.rowcount} row(s)."
                 )
-            conn.execute(
-                """
-                INSERT INTO paper_trades (
-                    strategy_id, signal_id, symbol, timeframe, direction,
-                    exit_mode, entry_lookback, atr_sl_mult, macro_ema_period,
-                    signal_bar_close_time_utc, entry_time_utc, exit_time_utc, hold_hours,
-                    signal_close_price, entry_price, fill_price, fill_source,
-                    initial_sl, final_stop, raw_exit_price, exit_fill_price,
-                    equity_at_entry_usd, effective_risk_pct, initial_risk_usd,
-                    notional_usd, qty, effective_leverage, leverage_capped,
-                    exit_reason, gross_pnl_usd, slippage_usd, fees_usd,
-                    funding_pnl_usd, net_pnl_usd, r_multiple, equity_after_exit_usd,
-                    funding_events_expected, funding_events_matched, funding_events_missing,
-                    closed_at_utc
-                ) VALUES (
-                    ?, ?, ?, ?, ?,
-                    ?, ?, ?, ?,
-                    ?, ?, ?, ?,
-                    ?, ?, ?, ?,
-                    ?, ?, ?, ?,
-                    ?, ?, ?,
-                    ?, ?, ?, ?,
-                    ?, ?, ?, ?,
-                    ?, ?, ?, ?,
-                    ?, ?, ?,
-                    ?
-                )
-                """,
-                (
-                    trade.strategy_id,
-                    trade.signal_id,
-                    trade.symbol,
-                    trade.timeframe.strip().lower(),
-                    trade.direction,
-                    trade.exit_mode,
-                    int(trade.entry_lookback),
-                    float(trade.atr_sl_mult),
-                    int(trade.macro_ema_period),
-                    format_utc_iso(trade.signal_bar_close_time_utc),
-                    format_utc_iso(trade.entry_time_utc),
-                    format_utc_iso(trade.exit_time_utc),
-                    float(trade.hold_hours),
-                    float(trade.signal_close_price),
-                    float(trade.entry_price),
-                    float(trade.fill_price),
-                    trade.fill_source,
-                    float(trade.initial_sl),
-                    float(trade.final_stop),
-                    float(trade.raw_exit_price),
-                    float(trade.exit_fill_price),
-                    float(trade.equity_at_entry_usd),
-                    float(trade.effective_risk_pct),
-                    float(trade.initial_risk_usd),
-                    float(trade.notional_usd),
-                    float(trade.qty),
-                    float(trade.effective_leverage),
-                    1 if trade.leverage_capped else 0,
-                    trade.exit_reason,
-                    float(trade.gross_pnl_usd),
-                    float(trade.slippage_usd),
-                    float(trade.fees_usd),
-                    float(trade.funding_pnl_usd),
-                    float(trade.net_pnl_usd),
-                    float(trade.r_multiple),
-                    float(trade.equity_after_exit_usd),
-                    int(trade.funding_events_expected),
-                    int(trade.funding_events_matched),
-                    int(trade.funding_events_missing),
-                    closed_iso,
-                ),
-            )
+            self._insert_trade_row(conn, trade, closed_iso)
 
     def insert_trade(self, trade: PaperTradeRecord) -> None:
         """Directly insert a closed trade row (useful for imports and isolation tests)."""
         closed_iso = format_utc_iso(trade.closed_at_utc or _utc_now())
         with self.transaction() as conn:
-            conn.execute(
-                """
-                INSERT INTO paper_trades (
-                    strategy_id, signal_id, symbol, timeframe, direction,
-                    exit_mode, entry_lookback, atr_sl_mult, macro_ema_period,
-                    signal_bar_close_time_utc, entry_time_utc, exit_time_utc, hold_hours,
-                    signal_close_price, entry_price, fill_price, fill_source,
-                    initial_sl, final_stop, raw_exit_price, exit_fill_price,
-                    equity_at_entry_usd, effective_risk_pct, initial_risk_usd,
-                    notional_usd, qty, effective_leverage, leverage_capped,
-                    exit_reason, gross_pnl_usd, slippage_usd, fees_usd,
-                    funding_pnl_usd, net_pnl_usd, r_multiple, equity_after_exit_usd,
-                    funding_events_expected, funding_events_matched, funding_events_missing,
-                    closed_at_utc
-                ) VALUES (
-                    ?, ?, ?, ?, ?,
-                    ?, ?, ?, ?,
-                    ?, ?, ?, ?,
-                    ?, ?, ?, ?,
-                    ?, ?, ?, ?,
-                    ?, ?, ?,
-                    ?, ?, ?, ?,
-                    ?, ?, ?, ?,
-                    ?, ?, ?, ?,
-                    ?, ?, ?,
-                    ?
-                )
-                """,
-                (
-                    trade.strategy_id,
-                    trade.signal_id,
-                    trade.symbol,
-                    trade.timeframe.strip().lower(),
-                    trade.direction,
-                    trade.exit_mode,
-                    int(trade.entry_lookback),
-                    float(trade.atr_sl_mult),
-                    int(trade.macro_ema_period),
-                    format_utc_iso(trade.signal_bar_close_time_utc),
-                    format_utc_iso(trade.entry_time_utc),
-                    format_utc_iso(trade.exit_time_utc),
-                    float(trade.hold_hours),
-                    float(trade.signal_close_price),
-                    float(trade.entry_price),
-                    float(trade.fill_price),
-                    trade.fill_source,
-                    float(trade.initial_sl),
-                    float(trade.final_stop),
-                    float(trade.raw_exit_price),
-                    float(trade.exit_fill_price),
-                    float(trade.equity_at_entry_usd),
-                    float(trade.effective_risk_pct),
-                    float(trade.initial_risk_usd),
-                    float(trade.notional_usd),
-                    float(trade.qty),
-                    float(trade.effective_leverage),
-                    1 if trade.leverage_capped else 0,
-                    trade.exit_reason,
-                    float(trade.gross_pnl_usd),
-                    float(trade.slippage_usd),
-                    float(trade.fees_usd),
-                    float(trade.funding_pnl_usd),
-                    float(trade.net_pnl_usd),
-                    float(trade.r_multiple),
-                    float(trade.equity_after_exit_usd),
-                    int(trade.funding_events_expected),
-                    int(trade.funding_events_matched),
-                    int(trade.funding_events_missing),
-                    closed_iso,
-                ),
-            )
+            self._insert_trade_row(conn, trade, closed_iso)
 
     def list_trades(
         self,
@@ -1040,6 +1207,147 @@ class StateDB:
             params.append(int(limit))
         rows = self.connection.execute(sql, params).fetchall()
         return [_row_to_equity_snapshot(r) for r in rows]
+
+    # ------------------------------------------------------------------
+    # Key-value state & Phase 5B human review tagging (TAKEN / SKIPPED)
+    # ------------------------------------------------------------------
+
+    def get_kv(self, key: str) -> str | None:
+        row = self.connection.execute(
+            "SELECT value FROM kv_state WHERE key = ?",
+            (key,),
+        ).fetchone()
+        return str(row["value"]) if row is not None else None
+
+    def set_kv(
+        self,
+        key: str,
+        value: str,
+        *,
+        updated_at_utc: datetime | None = None,
+    ) -> None:
+        ts_iso = format_utc_iso(updated_at_utc or _utc_now())
+        with self.transaction() as conn:
+            conn.execute(
+                """
+                INSERT INTO kv_state (key, value, updated_at_utc)
+                VALUES (?, ?, ?)
+                ON CONFLICT(key) DO UPDATE SET
+                    value = excluded.value,
+                    updated_at_utc = excluded.updated_at_utc
+                """,
+                (key, str(value), ts_iso),
+            )
+
+    def get_telegram_update_offset(self) -> int | None:
+        raw = self.get_kv(TELEGRAM_UPDATE_OFFSET_KEY)
+        if raw is None:
+            return None
+        return int(raw)
+
+    def set_telegram_update_offset(
+        self,
+        offset: int,
+        *,
+        updated_at_utc: datetime | None = None,
+    ) -> None:
+        self.set_kv(TELEGRAM_UPDATE_OFFSET_KEY, str(int(offset)), updated_at_utc=updated_at_utc)
+
+    def set_signal_telegram_message_id(
+        self,
+        strategy_id: str,
+        signal_id: str,
+        message_id: int,
+    ) -> int:
+        """Persist ``telegram_message_id`` on matching signal/position/trade rows."""
+        msg_id = int(message_id)
+        with self.transaction() as conn:
+            total = 0
+            for table in ("signals", "paper_positions", "paper_trades"):
+                cur = conn.execute(
+                    f"""
+                    UPDATE {table}
+                    SET telegram_message_id = ?
+                    WHERE strategy_id = ? AND signal_id = ?
+                    """,
+                    (msg_id, strategy_id, signal_id),
+                )
+                total += cur.rowcount
+            return total
+
+    def set_signal_user_decision(
+        self,
+        strategy_id: str,
+        signal_id: str,
+        decision: str,
+        *,
+        decided_at_utc: datetime | None = None,
+    ) -> bool:
+        """Atomically update optional ``user_decision`` across signals, positions, and trades."""
+        norm = _validate_user_decision(decision)
+        ts_iso = format_utc_iso(decided_at_utc or _utc_now())
+        with self.transaction() as conn:
+            total = 0
+            for table in ("signals", "paper_positions", "paper_trades"):
+                cur = conn.execute(
+                    f"""
+                    UPDATE {table}
+                    SET user_decision = ?, user_decision_at_utc = ?
+                    WHERE strategy_id = ? AND signal_id = ?
+                    """,
+                    (norm, ts_iso, strategy_id, signal_id),
+                )
+                total += cur.rowcount
+            return total > 0
+
+    def get_review_breakdown(self, strategy_id: str) -> dict[str, dict[str, Any]]:
+        """Return independent performance metrics for ALL vs TAKEN vs SKIPPED vs UNREVIEWED."""
+        all_signals = self.list_signals(strategy_id)
+        open_positions = self.list_open_positions(strategy_id)
+        all_trades = self.list_trades(strategy_id)
+
+        def _summarize(
+            sigs: list[SignalRecord],
+            opens: list[PaperPositionRecord],
+            trades: list[PaperTradeRecord],
+        ) -> dict[str, Any]:
+            wins = [t.net_pnl_usd for t in trades if t.net_pnl_usd > 0.0]
+            losses = [t.net_pnl_usd for t in trades if t.net_pnl_usd < 0.0]
+            gross_wins = sum(wins)
+            gross_losses = abs(sum(losses))
+            pf: float | None = (
+                (gross_wins / gross_losses)
+                if gross_losses > 0.0
+                else (None if gross_wins > 0.0 else 0.0)
+            )
+            net_pnl = sum(t.net_pnl_usd for t in trades)
+            total_r = sum(t.r_multiple for t in trades)
+            avg_r = (total_r / len(trades)) if trades else 0.0
+            win_rate = (len(wins) / len(trades)) if trades else 0.0
+            return {
+                "signals_count": len(sigs),
+                "open_count": len(opens),
+                "closed_count": len(trades),
+                "wins": len(wins),
+                "losses": len(losses),
+                "win_rate": win_rate,
+                "profit_factor": pf,
+                "net_pnl_usd": net_pnl,
+                "total_r": total_r,
+                "avg_r": avg_r,
+            }
+
+        filled_signals = [s for s in all_signals if s.outcome == "FILLED"]
+        result: dict[str, dict[str, Any]] = {
+            "ALL": _summarize(filled_signals, open_positions, all_trades)
+        }
+        for bucket in VALID_USER_DECISIONS:
+            result[bucket] = _summarize(
+                [s for s in filled_signals if s.user_decision == bucket],
+                [p for p in open_positions if p.user_decision == bucket],
+                [t for t in all_trades if t.user_decision == bucket],
+            )
+        return result
 
     # ------------------------------------------------------------------
     # Read-only portfolio summary for CLI --status
@@ -1149,6 +1457,17 @@ def _row_to_signal(row: sqlite3.Row) -> SignalRecord:
         fill_source=str(row["fill_source"]) if row["fill_source"] is not None else None,
         metadata_json=str(row["metadata_json"]) if row["metadata_json"] is not None else None,
         created_at_utc=parse_utc_iso(str(row["created_at_utc"])),
+        setup_type=str(row["setup_type"]) if row["setup_type"] is not None else None,
+        priority_rank=int(row["priority_rank"]) if row["priority_rank"] is not None else None,
+        user_decision=str(row["user_decision"] or USER_DECISION_UNREVIEWED),
+        user_decision_at_utc=(
+            parse_utc_iso(str(row["user_decision_at_utc"]))
+            if row["user_decision_at_utc"] is not None
+            else None
+        ),
+        telegram_message_id=(
+            int(row["telegram_message_id"]) if row["telegram_message_id"] is not None else None
+        ),
     )
 
 
@@ -1190,6 +1509,27 @@ def _row_to_position(row: sqlite3.Row) -> PaperPositionRecord:
         last_managed_bar_close_utc=parse_utc_iso(str(row["last_managed_bar_close_utc"])),
         opened_at_utc=parse_utc_iso(str(row["opened_at_utc"])),
         updated_at_utc=parse_utc_iso(str(row["updated_at_utc"])),
+        setup_type=str(row["setup_type"]) if row["setup_type"] is not None else None,
+        priority_rank=int(row["priority_rank"]) if row["priority_rank"] is not None else None,
+        tp1_price=float(row["tp1_price"]) if row["tp1_price"] is not None else None,
+        tp2_price=float(row["tp2_price"]) if row["tp2_price"] is not None else None,
+        tp1_hit=bool(int(row["tp1_hit"])),
+        tp1_time_utc=(
+            parse_utc_iso(str(row["tp1_time_utc"])) if row["tp1_time_utc"] is not None else None
+        ),
+        tp1_qty=float(row["tp1_qty"]),
+        tp1_fee_usd=float(row["tp1_fee_usd"]),
+        tp1_realized_equity_delta=float(row["tp1_realized_equity_delta"]),
+        be_stop_price=float(row["be_stop_price"]) if row["be_stop_price"] is not None else None,
+        user_decision=str(row["user_decision"] or USER_DECISION_UNREVIEWED),
+        user_decision_at_utc=(
+            parse_utc_iso(str(row["user_decision_at_utc"]))
+            if row["user_decision_at_utc"] is not None
+            else None
+        ),
+        telegram_message_id=(
+            int(row["telegram_message_id"]) if row["telegram_message_id"] is not None else None
+        ),
     )
 
 
@@ -1235,6 +1575,23 @@ def _row_to_trade(row: sqlite3.Row) -> PaperTradeRecord:
         funding_events_matched=int(row["funding_events_matched"]),
         funding_events_missing=int(row["funding_events_missing"]),
         closed_at_utc=parse_utc_iso(str(row["closed_at_utc"])),
+        setup_type=str(row["setup_type"]) if row["setup_type"] is not None else None,
+        priority_rank=int(row["priority_rank"]) if row["priority_rank"] is not None else None,
+        tp1_price=float(row["tp1_price"]) if row["tp1_price"] is not None else None,
+        tp2_price=float(row["tp2_price"]) if row["tp2_price"] is not None else None,
+        tp1_hit=bool(int(row["tp1_hit"])),
+        tp1_time_utc=(
+            parse_utc_iso(str(row["tp1_time_utc"])) if row["tp1_time_utc"] is not None else None
+        ),
+        user_decision=str(row["user_decision"] or USER_DECISION_UNREVIEWED),
+        user_decision_at_utc=(
+            parse_utc_iso(str(row["user_decision_at_utc"]))
+            if row["user_decision_at_utc"] is not None
+            else None
+        ),
+        telegram_message_id=(
+            int(row["telegram_message_id"]) if row["telegram_message_id"] is not None else None
+        ),
     )
 
 

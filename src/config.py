@@ -95,6 +95,7 @@ class StrategyConfig(BaseModel):
     anti_chase_max_atr: float = Field(default=1.00, gt=0.0)
     htf_band_trap_sl_multiple: float = Field(default=1.50, gt=0.0)
     allow_countertrend: bool = False
+    require_ema200_warmup: bool = False
 
     @field_validator("sr_max_age_bars")
     @classmethod
@@ -335,6 +336,252 @@ class Track1AConfig(BaseModel):
         return cleaned
 
 
+DEFAULT_TRACK2_SYMBOLS: list[str] = [
+    "BTC/USDT:USDT",
+    "ETH/USDT:USDT",
+    "SOL/USDT:USDT",
+    "ZEC/USDT:USDT",
+]
+
+DEFAULT_TRACK2_SYNC_WARMUP_BARS: dict[str, int] = {
+    "15m": 600,
+    "1h": 600,
+    "4h": 600,
+    "1d": 365,
+    "1w": 200,
+}
+
+_VALID_TRACK2_SETUP_TYPES: frozenset[str] = frozenset(
+    {"A_SINGLE", "A_DOUBLE", "B_BREAK_RETEST", "C_5M_FALLBACK"}
+)
+
+
+class Track2TimeframeRule(BaseModel):
+    """Per-timeframe execution priority, risk, and HTF-alignment rule for Track 2."""
+
+    timeframe: str = Field(..., min_length=1)
+    priority: int = Field(..., ge=1)
+    risk_per_trade_pct: float = Field(..., gt=0.0, le=0.10)
+    min_sl_pct: float = Field(..., gt=0.0, le=0.25)
+    silent: bool = False
+    require_htf_alignment: list[str] = Field(default_factory=list)
+
+    @field_validator("timeframe")
+    @classmethod
+    def _validate_tf(cls, value: str) -> str:
+        norm = value.strip().lower()
+        timeframe_to_timedelta(norm)
+        return norm
+
+    @field_validator("require_htf_alignment")
+    @classmethod
+    def _validate_htf_list(cls, values: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        seen: set[str] = set()
+        for tf in values:
+            norm = tf.strip().lower()
+            timeframe_to_timedelta(norm)
+            if norm not in seen:
+                seen.add(norm)
+                cleaned.append(norm)
+        return cleaned
+
+    @model_validator(mode="after")
+    def _validate_htf_strictly_higher(self) -> Track2TimeframeRule:
+        entry_ms = timeframe_to_ms(self.timeframe)
+        for htf in self.require_htf_alignment:
+            if timeframe_to_ms(htf) <= entry_ms:
+                raise ValueError(
+                    f"track2 require_htf_alignment '{htf}' must be strictly higher than "
+                    f"execution timeframe '{self.timeframe}'."
+                )
+        return self
+
+
+def _default_track2_timeframe_rules() -> list[Track2TimeframeRule]:
+    return [
+        Track2TimeframeRule(
+            timeframe="4h",
+            priority=1,
+            risk_per_trade_pct=0.01,
+            min_sl_pct=0.0050,
+            silent=False,
+            require_htf_alignment=[],
+        ),
+        Track2TimeframeRule(
+            timeframe="1h",
+            priority=2,
+            risk_per_trade_pct=0.0075,
+            min_sl_pct=0.0050,
+            silent=False,
+            require_htf_alignment=[],
+        ),
+        Track2TimeframeRule(
+            timeframe="15m",
+            priority=3,
+            risk_per_trade_pct=0.005,
+            min_sl_pct=0.0035,
+            silent=True,
+            require_htf_alignment=["1h", "4h"],
+        ),
+    ]
+
+
+class Track2Config(BaseModel):
+    """Phase 5B configuration for Track 2 (``mwhalekiller_scanner_v1``) 24/7 auto-paper engine."""
+
+    strategy_id: str = Field(default="mwhalekiller_scanner_v1", min_length=1)
+    symbols: list[str] = Field(
+        default_factory=lambda: list(DEFAULT_TRACK2_SYMBOLS),
+        min_length=1,
+    )
+    execution_timeframes: list[Track2TimeframeRule] = Field(
+        default_factory=_default_track2_timeframe_rules,
+        min_length=1,
+    )
+    macro_sr_timeframes: list[str] = Field(
+        default_factory=lambda: ["1d", "1w"],
+        min_length=1,
+    )
+    macro_pivot_left: int = Field(default=4, ge=1)
+    macro_pivot_right: int = Field(default=4, ge=1)
+    macro_sr_cluster_atr_tolerance: float = Field(default=0.35, gt=0.0)
+    macro_sr_max_zone_breaches: int = Field(default=3, ge=1)
+    macro_sr_max_age_bars: dict[str, int] = Field(
+        default_factory=lambda: {"1d": 180, "1w": 104}
+    )
+    macro_min_1d_bars: int = Field(default=14, ge=1)
+    macro_min_1w_bars: int = Field(default=14, ge=1)
+    allowed_setup_types: list[str] = Field(
+        default_factory=lambda: ["B_BREAK_RETEST", "A_DOUBLE", "A_SINGLE"],
+        min_length=1,
+    )
+    require_ema200_warmup: bool = True
+    require_15m_htf_non_choppy: bool = False
+    initial_equity_usd: float = Field(default=10_000.0, gt=0.0)
+    max_leverage: float = Field(default=10.0, gt=0.0, le=100.0)
+    max_concurrent_positions_per_symbol: int = Field(default=1, ge=1, le=1)
+    taker_fee_pct: float = Field(default=0.0005, ge=0.0, le=0.05)
+    maker_fee_pct: float = Field(default=0.0002, ge=0.0, le=0.05)
+    slippage_pct: float = Field(default=0.0002, ge=0.0, le=0.05)
+    tp1_partial_pct: float = Field(default=0.50, gt=0.0, lt=1.0)
+    breakeven_fee_buffer_pct: float = Field(default=0.0012, ge=0.0, le=0.05)
+    runner_band_invalidation_exit: bool = True
+    enable_inline_review_buttons: bool = True
+    send_daily_heartbeat: bool = True
+    heartbeat_utc_hour: int = Field(default=0, ge=0, le=23)
+    sync_warmup_bars: dict[str, int] = Field(
+        default_factory=lambda: dict(DEFAULT_TRACK2_SYNC_WARMUP_BARS)
+    )
+
+    @field_validator("strategy_id")
+    @classmethod
+    def _validate_strategy_id(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("track2.strategy_id must not be empty.")
+        return cleaned
+
+    @field_validator("symbols")
+    @classmethod
+    def _validate_symbols(cls, values: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        seen: set[str] = set()
+        for sym in values:
+            s = sym.strip()
+            if not s:
+                raise ValueError("track2.symbols entries must not be empty.")
+            if s not in seen:
+                seen.add(s)
+                cleaned.append(s)
+        if not cleaned:
+            raise ValueError("track2.symbols must contain at least one symbol.")
+        return cleaned
+
+    @field_validator("macro_sr_timeframes")
+    @classmethod
+    def _validate_macro_tfs(cls, values: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        seen: set[str] = set()
+        for tf in values:
+            norm = tf.strip().lower()
+            timeframe_to_timedelta(norm)
+            if norm not in seen:
+                seen.add(norm)
+                cleaned.append(norm)
+        if not cleaned:
+            raise ValueError("track2.macro_sr_timeframes must not be empty.")
+        return cleaned
+
+    @field_validator("macro_sr_max_age_bars", "sync_warmup_bars")
+    @classmethod
+    def _validate_tf_bar_map(cls, values: dict[str, int]) -> dict[str, int]:
+        cleaned: dict[str, int] = {}
+        for tf, count in values.items():
+            norm = str(tf).strip().lower()
+            timeframe_to_timedelta(norm)
+            if int(count) < 1:
+                raise ValueError(f"track2 bar count for '{norm}' must be >= 1.")
+            cleaned[norm] = int(count)
+        return cleaned
+
+    @field_validator("allowed_setup_types")
+    @classmethod
+    def _validate_allowed_setup_types(cls, values: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        seen: set[str] = set()
+        for raw in values:
+            norm = str(raw).strip().upper()
+            if norm not in _VALID_TRACK2_SETUP_TYPES:
+                raise ValueError(
+                    f"Unsupported track2.allowed_setup_types entry '{raw}'. "
+                    f"Allowed: {sorted(_VALID_TRACK2_SETUP_TYPES)}."
+                )
+            if norm not in seen:
+                seen.add(norm)
+                cleaned.append(norm)
+        if not cleaned:
+            raise ValueError("track2.allowed_setup_types must not be empty.")
+        return cleaned
+
+    @model_validator(mode="after")
+    def _validate_unique_rules(self) -> Track2Config:
+        seen_tfs: set[str] = set()
+        seen_prios: set[int] = set()
+        for rule in self.execution_timeframes:
+            if rule.timeframe in seen_tfs:
+                raise ValueError(f"Duplicate timeframe '{rule.timeframe}' in track2.execution_timeframes.")
+            if rule.priority in seen_prios:
+                raise ValueError(f"Duplicate priority '{rule.priority}' in track2.execution_timeframes.")
+            seen_tfs.add(rule.timeframe)
+            seen_prios.add(rule.priority)
+        self.execution_timeframes = sorted(self.execution_timeframes, key=lambda r: r.priority)
+        return self
+
+    def ordered_timeframe_rules(self) -> list[Track2TimeframeRule]:
+        """Return execution timeframe rules ordered from highest priority (1) to lowest."""
+        return sorted(self.execution_timeframes, key=lambda r: r.priority)
+
+    def rule_for_timeframe(self, timeframe: str) -> Track2TimeframeRule | None:
+        norm = timeframe.strip().lower()
+        for rule in self.execution_timeframes:
+            if rule.timeframe == norm:
+                return rule
+        return None
+
+    def all_sync_timeframes(self) -> list[str]:
+        """Return deduplicated execution + HTF alignment + macro S/R timeframes (smallest first)."""
+        tfs: set[str] = set()
+        for rule in self.execution_timeframes:
+            tfs.add(rule.timeframe)
+            tfs.update(rule.require_htf_alignment)
+        tfs.update(self.macro_sr_timeframes)
+        return sorted(tfs, key=timeframe_to_ms)
+
+    def target_bars_for_timeframe(self, timeframe: str, fallback: int = 600) -> int:
+        return self.sync_warmup_bars.get(timeframe.strip().lower(), fallback)
+
+
 class PaperTradingConfig(BaseModel):
     """Shared SQLite paper-trading state and ledger configuration."""
 
@@ -371,6 +618,7 @@ class Settings(BaseModel):
     backtest: BacktestConfig = Field(default_factory=BacktestConfig)
     research_basket: ResearchBasketConfig = Field(default_factory=ResearchBasketConfig)
     track1a: Track1AConfig = Field(default_factory=Track1AConfig)
+    track2: Track2Config = Field(default_factory=Track2Config)
     paper_trading: PaperTradingConfig = Field(default_factory=PaperTradingConfig)
     telegram: TelegramConfig = Field(default_factory=TelegramConfig)
 

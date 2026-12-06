@@ -99,6 +99,18 @@ class AlertEvent(BaseModel):
     cycle_skipped_count: int = 0
     warnings: list[str] = Field(default_factory=list)
 
+    # Optional Phase 5B (Track 2) display & Telegram delivery fields (all defaulted for compat).
+    setup_type: str | None = None
+    priority_rank: int | None = None
+    tp1_price: float | None = None
+    tp2_price: float | None = None
+    net_rr_tp1: float | None = None
+    net_rr_tp2: float | None = None
+    htf_confluence_score: float | None = None
+    macro_sr_summary: str | None = None
+    disable_notification: bool = False
+    reply_markup: dict[str, Any] | None = None
+
 
 class DispatchResult(BaseModel):
     """Non-throwing outcome record for one alert dispatch attempt."""
@@ -110,6 +122,79 @@ class DispatchResult(BaseModel):
     skipped: bool = False
     error: str | None = None
     message: str = ""
+    message_id: int | None = None
+
+
+class CallbackDecision(BaseModel):
+    """Validated inline-button ``TAKEN`` / ``SKIPPED`` callback from Telegram."""
+
+    update_id: int
+    callback_query_id: str
+    signal_id: str
+    decision: str  # 'TAKEN' | 'SKIPPED'
+    received_at_utc: datetime
+    message_id: int | None = None
+
+
+class CallbackPollResult(BaseModel):
+    """Non-throwing summary returned by ``TelegramNotifier.poll_callback_updates()``."""
+
+    updates_fetched: int = 0
+    decisions: list[CallbackDecision] = Field(default_factory=list)
+    ignored_count: int = 0
+    next_offset: int | None = None
+    error: str | None = None
+
+
+_MAX_CALLBACK_DATA_BYTES = 64
+
+
+def build_review_reply_markup(signal_id: str) -> dict[str, Any]:
+    """Build Telegram inline keyboard with optional ``TAKEN`` / ``SKIPPED`` review buttons.
+
+    Enforces Telegram's hard 64-byte UTF-8 ``callback_data`` limit.
+    """
+    cleaned = signal_id.strip()
+    if not cleaned:
+        raise ValueError("signal_id must not be empty for inline review buttons.")
+    taken_data = f"t2:TAKEN:{cleaned}"
+    skipped_data = f"t2:SKIPPED:{cleaned}"
+    if len(skipped_data.encode("utf-8")) > _MAX_CALLBACK_DATA_BYTES:
+        taken_data = f"t2:T:{cleaned}"
+        skipped_data = f"t2:S:{cleaned}"
+    if (
+        len(taken_data.encode("utf-8")) > _MAX_CALLBACK_DATA_BYTES
+        or len(skipped_data.encode("utf-8")) > _MAX_CALLBACK_DATA_BYTES
+    ):
+        raise ValueError(
+            f"signal_id '{cleaned}' exceeds Telegram 64-byte callback_data limit."
+        )
+    return {
+        "inline_keyboard": [
+            [
+                {"text": "✅ TAKEN", "callback_data": taken_data},
+                {"text": "⏭️ SKIPPED", "callback_data": skipped_data},
+            ]
+        ]
+    }
+
+
+def parse_review_callback_data(raw_data: str | None) -> tuple[str, str] | None:
+    """Parse ``t2:TAKEN:<id>`` / ``t2:SKIPPED:<id>`` (or compact ``T``/``S``) callback payloads."""
+    if not raw_data or not isinstance(raw_data, str):
+        return None
+    parts = raw_data.strip().split(":", maxsplit=2)
+    if len(parts) != 3 or parts[0] != "t2":
+        return None
+    code = parts[1].strip().upper()
+    sig_id = parts[2].strip()
+    if not sig_id:
+        return None
+    if code in ("TAKEN", "T"):
+        return "TAKEN", sig_id
+    if code in ("SKIPPED", "S"):
+        return "SKIPPED", sig_id
+    return None
 
 
 def redact_secret(text: str, secret: str | None) -> str:
@@ -212,7 +297,8 @@ def format_alert_message(event: AlertEvent, *, html_mode: bool = True) -> str:
     track = _track_label(event.strategy_id)
     coin = _short_symbol(event.symbol)
     ts_str = _fmt_utc(event.timestamp_utc)
-    badge = f"[PAPER | {track}] · {ts_str}"
+    prio_tag = f" | LOW PRIO · {event.timeframe}" if event.disable_notification else ""
+    badge = f"[PAPER | {track}{prio_tag}] · {ts_str}"
 
     if event.event_type is AlertEventType.ENTRY_CONFIRMED:
         side = (event.direction or "?").upper()
@@ -231,25 +317,49 @@ def format_alert_message(event: AlertEvent, *, html_mode: bool = True) -> str:
         risk_usd = event.risk_usd or 0.0
         risk_pct = (event.risk_pct or 0.0) * 100.0
         notional = event.notional_usd or 0.0
+
+        sl_line = (
+            f"SL: {_code(format_price(event.initial_sl), html_mode)}{_esc(sl_dist_str, html_mode)}"
+        )
+        if event.tp1_price is not None:
+            rr1 = f" ({event.net_rr_tp1:.1f}R)" if event.net_rr_tp1 is not None else ""
+            sl_line += f" · TP1: {_code(format_price(event.tp1_price), html_mode)}{_esc(rr1, html_mode)}"
+        if event.tp2_price is not None:
+            rr2 = f" ({event.net_rr_tp2:.1f}R)" if event.net_rr_tp2 is not None else ""
+            sl_line += f" · TP2: {_code(format_price(event.tp2_price), html_mode)}{_esc(rr2, html_mode)}"
+
         lines = [
             _bold(f"{d_emoji} {side} · {coin} ({event.timeframe})", html_mode),
             _esc(badge, html_mode),
-            (
-                f"Entry: {_code(format_price(event.entry_price), html_mode)} "
-                f"(fill {_code(format_price(event.fill_price), html_mode)})"
-                f"{_esc(fill_note, html_mode)}"
-            ),
-            f"SL: {_code(format_price(event.initial_sl), html_mode)}{_esc(sl_dist_str, html_mode)}",
-            (
-                f"Size: {_code(f'${notional:,.2f}', html_mode)} · "
-                f"{_code(f'{lev_val:.2f}x{lev_cap}', html_mode)} · "
-                f"Risk {_code(f'${risk_usd:,.2f}', html_mode)} ({risk_pct:.2f}%)"
-            ),
-            (
-                f"Heat: {_code(f'{event.open_risk_pct:.2f}%', html_mode)} "
-                f"({event.open_positions_count} open)"
-            ),
         ]
+        if event.setup_type:
+            htf_part = (
+                f" · HTF {event.htf_confluence_score:.0f}/100"
+                if event.htf_confluence_score is not None
+                else ""
+            )
+            lines.append(_esc(f"Setup: {event.setup_type}{htf_part}", html_mode))
+        lines.extend(
+            [
+                (
+                    f"Entry: {_code(format_price(event.entry_price), html_mode)} "
+                    f"(fill {_code(format_price(event.fill_price), html_mode)})"
+                    f"{_esc(fill_note, html_mode)}"
+                ),
+                sl_line,
+                (
+                    f"Size: {_code(f'${notional:,.2f}', html_mode)} · "
+                    f"{_code(f'{lev_val:.2f}x{lev_cap}', html_mode)} · "
+                    f"Risk {_code(f'${risk_usd:,.2f}', html_mode)} ({risk_pct:.2f}%)"
+                ),
+            ]
+        )
+        if event.macro_sr_summary:
+            lines.append(_esc(f"Macro: {event.macro_sr_summary}", html_mode))
+        lines.append(
+            f"Heat: {_code(f'{event.open_risk_pct:.2f}%', html_mode)} "
+            f"({event.open_positions_count} open)"
+        )
         return "\n".join(lines)
 
     if event.event_type is AlertEventType.STOP_TRAILED:
@@ -409,7 +519,14 @@ class TelegramNotifier:
         self._transport: TelegramTransport = transport or _default_urllib_transport
         self._output_stream: TextIO = output_stream or sys.stdout
 
-    def send_event(self, event: AlertEvent, *, dry_run: bool = False) -> DispatchResult:
+    def send_event(
+        self,
+        event: AlertEvent,
+        *,
+        dry_run: bool = False,
+        disable_notification: bool | None = None,
+        reply_markup: dict[str, Any] | None = None,
+    ) -> DispatchResult:
         """Deliver a single ``AlertEvent`` without ever raising on network errors."""
         if event.event_type is AlertEventType.STOP_TRAILED and not self.config.send_stop_trailed:
             return DispatchResult(
@@ -426,11 +543,30 @@ class TelegramNotifier:
                 dry_run=dry_run,
             )
 
+        eff_silent = (
+            bool(event.disable_notification)
+            if disable_notification is None
+            else bool(disable_notification)
+        )
+        eff_markup = event.reply_markup if reply_markup is None else reply_markup
+
         if dry_run:
             plain = format_alert_message(event, html_mode=False)
+            silent_hdr = " [SILENT]" if eff_silent else ""
+            btn_footer = ""
+            if eff_markup and isinstance(eff_markup.get("inline_keyboard"), list):
+                btn_labels = [
+                    str(btn.get("text", ""))
+                    for row in eff_markup["inline_keyboard"]
+                    if isinstance(row, list)
+                    for btn in row
+                    if isinstance(btn, dict) and btn.get("text")
+                ]
+                if btn_labels:
+                    btn_footer = f"\n[Buttons: {' | '.join(btn_labels)}]"
             _safe_write_stream(
                 self._output_stream,
-                f"--- ALERT ({event.event_type.value}) ---\n{plain}\n\n",
+                f"--- ALERT ({event.event_type.value}){silent_hdr} ---\n{plain}{btn_footer}\n\n",
             )
             return DispatchResult(
                 event_type=event.event_type,
@@ -478,6 +614,10 @@ class TelegramNotifier:
         }
         if use_html:
             payload["parse_mode"] = "HTML"
+        if eff_silent:
+            payload["disable_notification"] = True
+        if eff_markup is not None:
+            payload["reply_markup"] = eff_markup
 
         try:
             status, body_text = self._transport(url, payload, float(self.config.timeout_seconds))
@@ -504,11 +644,16 @@ class TelegramNotifier:
                     error=err,
                     message=formatted,
                 )
+            msg_id: int | None = None
+            result_obj = parsed.get("result")
+            if isinstance(result_obj, dict) and result_obj.get("message_id") is not None:
+                msg_id = int(result_obj["message_id"])
             return DispatchResult(
                 event_type=event.event_type,
                 symbol=event.symbol,
                 sent=True,
                 message=formatted,
+                message_id=msg_id,
             )
         except urllib.error.HTTPError as exc:
             detail = ""
@@ -551,3 +696,156 @@ class TelegramNotifier:
     ) -> list[DispatchResult]:
         """Deliver a batch of ``AlertEvent`` records sequentially without raising."""
         return [self.send_event(ev, dry_run=dry_run) for ev in events]
+
+    def answer_callback_query(self, callback_query_id: str, text: str = "") -> bool:
+        """Acknowledge a Telegram inline button tap without ever raising."""
+        if not self.config.enabled or not self._token or not callback_query_id:
+            return False
+        url = f"{_TELEGRAM_API_BASE}/bot{self._token}/answerCallbackQuery"
+        payload: dict[str, Any] = {"callback_query_id": callback_query_id}
+        if text:
+            payload["text"] = text[:180]
+        try:
+            status, body_text = self._transport(url, payload, float(self.config.timeout_seconds))
+            if status < 200 or status >= 300:
+                return False
+            parsed = json.loads(body_text)
+            return isinstance(parsed, dict) and bool(parsed.get("ok", False))
+        except (
+            urllib.error.HTTPError,
+            urllib.error.URLError,
+            TimeoutError,
+            OSError,
+            json.JSONDecodeError,
+            ValueError,
+            RuntimeError,
+        ) as exc:
+            logger.debug(
+                "%s",
+                redact_secret(f"Telegram answerCallbackQuery failed: {exc}", self._token),
+            )
+            return False
+
+    def poll_callback_updates(
+        self,
+        *,
+        offset: int | None = None,
+        limit: int = 50,
+        answer_callbacks: bool = True,
+    ) -> CallbackPollResult:
+        """Non-blocking read of pending ``TAKEN`` / ``SKIPPED`` callback button updates.
+
+        Strictly validates ``chat_id`` against ``TELEGRAM_CHAT_ID``, uses ``timeout=0``
+        (never blocks execution), redacts bot tokens on every error path, and never raises.
+        """
+        if not self.config.enabled:
+            return CallbackPollResult(next_offset=offset)
+        if not self._token or not self._chat_id:
+            return CallbackPollResult(
+                next_offset=offset,
+                error="Telegram enabled, but TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID is not set.",
+            )
+
+        url = f"{_TELEGRAM_API_BASE}/bot{self._token}/getUpdates"
+        payload: dict[str, Any] = {
+            "limit": max(1, min(int(limit), 100)),
+            "timeout": 0,
+            "allowed_updates": ["callback_query"],
+        }
+        if offset is not None:
+            payload["offset"] = int(offset)
+
+        try:
+            status, body_text = self._transport(url, payload, float(self.config.timeout_seconds))
+            if status < 200 or status >= 300:
+                safe_body = redact_secret(body_text[:300], self._token)
+                err = f"Telegram getUpdates HTTP {status}: {safe_body}"
+                logger.error("%s", err)
+                return CallbackPollResult(next_offset=offset, error=err)
+            parsed = json.loads(body_text)
+            if not isinstance(parsed, dict) or not parsed.get("ok", False):
+                desc = redact_secret(str(parsed)[:300], self._token)
+                err = f"Telegram getUpdates returned ok=false: {desc}"
+                logger.error("%s", err)
+                return CallbackPollResult(next_offset=offset, error=err)
+        except urllib.error.HTTPError as exc:
+            detail = ""
+            try:
+                detail = exc.read().decode("utf-8", errors="replace")[:300]
+            except (OSError, ValueError):
+                detail = str(exc)
+            err = redact_secret(f"Telegram getUpdates HTTPError {exc.code}: {detail}", self._token)
+            logger.error("%s", err)
+            return CallbackPollResult(next_offset=offset, error=err)
+        except (
+            urllib.error.URLError,
+            TimeoutError,
+            OSError,
+            json.JSONDecodeError,
+            ValueError,
+            RuntimeError,
+        ) as exc:
+            err = redact_secret(f"Telegram getUpdates failed: {exc}", self._token)
+            logger.error("%s", err)
+            return CallbackPollResult(next_offset=offset, error=err)
+
+        updates = parsed.get("result")
+        if not isinstance(updates, list):
+            return CallbackPollResult(next_offset=offset)
+
+        decisions: list[CallbackDecision] = []
+        ignored = 0
+        max_update_id: int | None = None
+        now_utc = datetime.now(UTC)
+
+        for item in updates:
+            if not isinstance(item, dict) or item.get("update_id") is None:
+                ignored += 1
+                continue
+            upd_id = int(item["update_id"])
+            max_update_id = upd_id if max_update_id is None else max(max_update_id, upd_id)
+
+            cb = item.get("callback_query")
+            if not isinstance(cb, dict):
+                ignored += 1
+                continue
+            msg = cb.get("message")
+            chat = msg.get("chat") if isinstance(msg, dict) else None
+            chat_id_raw = chat.get("id") if isinstance(chat, dict) else None
+            if chat_id_raw is None or str(chat_id_raw).strip() != self._chat_id:
+                ignored += 1
+                continue
+
+            parsed_cb = parse_review_callback_data(cb.get("data"))
+            if parsed_cb is None:
+                ignored += 1
+                continue
+
+            decision, sig_id = parsed_cb
+            cb_id = str(cb.get("id", "")).strip()
+            msg_id = (
+                int(msg["message_id"])
+                if isinstance(msg, dict) and msg.get("message_id") is not None
+                else None
+            )
+            decisions.append(
+                CallbackDecision(
+                    update_id=upd_id,
+                    callback_query_id=cb_id,
+                    signal_id=sig_id,
+                    decision=decision,
+                    received_at_utc=now_utc,
+                    message_id=msg_id,
+                )
+            )
+            if answer_callbacks and cb_id:
+                badge = "TAKEN ✅" if decision == "TAKEN" else "SKIPPED ⏭️"
+                self.answer_callback_query(cb_id, text=f"Tagged: {badge}")
+
+        next_off = (max_update_id + 1) if max_update_id is not None else offset
+        return CallbackPollResult(
+            updates_fetched=len(updates),
+            decisions=decisions,
+            ignored_count=ignored,
+            next_offset=next_off,
+        )
