@@ -40,6 +40,14 @@ VARIANTS: dict[str, Params] = {
     "htf_filter_off": replace(BASE, htf_inside_filter=False),
     "zone_filter_off": replace(BASE, zone_filter=False),
     "no_be_no_trail": replace(BASE, be_trigger_r=1e9),
+    "first_retest_gap": replace(BASE, first_retest_needs_gap=True),
+    "first_retest_gap_sl2%": replace(
+        BASE, first_retest_needs_gap=True, sl_min_pct=0.02, sl_max_pct=0.02
+    ),
+    "clean_break_12": replace(BASE, min_bars_prev_side=12),
+    "clean_break_24": replace(BASE, min_bars_prev_side=24),
+    "clean_break_12_sl2%": replace(BASE, min_bars_prev_side=12, sl_min_pct=0.02, sl_max_pct=0.02),
+    "clean_break_24_sl2%": replace(BASE, min_bars_prev_side=24, sl_min_pct=0.02, sl_max_pct=0.02),
     # Wider stops: fixed distance from the entry (entry is at the band edge).
     "sl_fixed_1%": replace(BASE, sl_min_pct=0.01, sl_max_pct=0.01),
     "sl_fixed_2%": replace(BASE, sl_min_pct=0.02, sl_max_pct=0.02),

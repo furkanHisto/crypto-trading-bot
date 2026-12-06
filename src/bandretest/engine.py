@@ -49,6 +49,12 @@ class Params:
     sl_min_pct: float = 0.0  # stop never closer than this to entry (0 = off)
     retest_window: int = 12
     max_retests: int = 3  # 0 = unlimited
+    # True: price must first leave the band (one candle that does not touch it) after the
+    # breakout before a touch counts as the first retest.
+    first_retest_needs_gap: bool = False
+    # Chop guard: a breakout only counts if price had been on the other side of the band
+    # for at least this many candles since the previous breakout (0 = off).
+    min_bars_prev_side: int = 0
     min_rr: float = 1.0  # skip when target is closer than this many R (0 = off)
     tp_mode: str = "full"  # "full" | "half_trail"
     be_trigger_r: float = 1.0
@@ -421,6 +427,7 @@ def run_stream(
         return res["exit_ns"]
 
     side_prev = 0
+    side_since = 0  # candle index of the previous breakout
     setup_dir = 0
     setup_last = 0
     retests = 0
@@ -489,9 +496,12 @@ def run_stream(
 
         s = 1 if cj > upj else (-1 if cj < loj else 0)
         if s != 0 and s != side_prev:
-            if side_prev != 0:
-                setup_dir, setup_last, retests, armed, pending = s, j, 0, True, False
-            side_prev = s
+            if side_prev != 0 and (j - side_since) >= p.min_bars_prev_side:
+                setup_dir, setup_last, retests, pending = s, j, 0, False
+                armed = not p.first_retest_needs_gap
+            else:
+                setup_dir, pending = 0, False
+            side_prev, side_since = s, j
 
     return trades, stats
 
