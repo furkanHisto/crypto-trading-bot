@@ -1,0 +1,58 @@
+# Band-retest strategie (regelboek + testresultaat)
+
+Dit is de strategie zoals uitgelegd in `trade_strat.docx`, uitgewerkt in `src/bandretest/`.
+Ze staat los van Gemini's Track 1A en Track 2; die code is niet gewijzigd.
+
+## Regels
+
+1. **Indicator:** de band tussen EMA 34 en SMA 21. De kleur doet er niet toe.
+2. **Timeframes:** trades op 15m, 1h en 4h. 1d en 1w alleen voor niveaus.
+3. **Doorbraak:** een kaars sluit volledig aan de andere kant van de band. Geen instap op die kaars.
+4. **Retest = instap:** de prijs raakt de band opnieuw; trade in de richting van de doorbraak.
+   - Eerste retest binnen 12 kaarsen na de doorbraak, volgende binnen 12 kaarsen na de vorige.
+   - Een nieuwe retest telt pas als er een kaars tussen zit die de band niet raakt.
+   - Maximaal 3 retests per doorbraak.
+5. **Ongeldig:** een kaars sluit volledig aan de andere kant. Dat is een nieuwe doorbraak de andere kant op.
+6. **Stop-loss:** 0,1% voorbij de verre kant van de band, nooit verder dan 1% van de instap.
+7. **Doel:** het dichtstbijzijnde obstakel: bandrand van een hogere timeframe, lokale top/bodem
+   op 4h of 1d, of een weekzone. Geen obstakel: geen vast doel, alleen de meeschuivende stop.
+8. **Stopbeheer:** bij +1× risico naar break-even, daarna meeschuiven achter de band.
+9. **Filters:** geen trade als de prijs binnen de band van de hogere timeframe zit (4h voor
+   15m/1h, 1d voor 4h). Geen long vlak onder een weekzone, geen short vlak erboven (2%).
+10. **Eigen niveaus:** `config/levels.yaml` (alleen live/paper, niet in de backtest).
+
+## Aannames die niet uit de uitleg komen
+
+- Lokale top/bodem: hoogste/laagste van 10 kaarsen links en rechts op 4h, 5 op 1d, 3 op 1w.
+- Weekzone: minstens 2 weektoppen of -bodems binnen 2% van elkaar.
+- Kosten: BloFin 0,02% maker, 0,06% taker, plus 0,03% slippage op markt- en stoporders.
+
+## Testopzet
+
+- Data: Binance USDT-perps, 2020 t/m 5 dec 2026, voor BTC, ETH, SOL, XRP, BNB en ZEC.
+- Orders worden op 5m-kaarsen afgehandeld. Stop gaat altijd voor doel. Raakt de kaars van
+  de instap ook de stop, dan is het een volledig verlies.
+- Eén vaste basis; elke variant wijzigt één instelling. Vergeleken op 2020–2024.
+- 2025–2026 is bewust **niet** bekeken. Die periode blijft over voor één eindcontrole.
+
+## Resultaat 2020–2024 (R = veelvoud van het risico per trade)
+
+| Timeframe | Trades | Winst% | Gem. R vóór kosten | Kosten | Gem. R na kosten |
+|---|---|---|---|---|---|
+| 15m | 59.095 | 16,6% | +0,03 | 0,47 | −0,44 |
+| 1h | 14.517 | 15,5% | +0,04 | 0,33 | −0,29 |
+| 4h | 3.963 | 11,6% | +0,01 | 0,24 | −0,23 |
+
+Alle elf varianten verliezen op alle drie de timeframes. De beste (stop minstens 0,5%)
+komt op −0,13 tot −0,16 R per trade.
+
+Losse controle met andere code: na een retest bereikt de prijs +1% vóór −1% in 50 tot 52%
+van de gevallen. De retest op zich voorspelt de richting dus niet.
+
+## Opnieuw draaien
+
+```bash
+python scripts/fetch_binance_history.py --end 2026-12-05
+python scripts/run_bandretest_backtest.py --period is
+python -m pytest tests/test_bandretest.py
+```

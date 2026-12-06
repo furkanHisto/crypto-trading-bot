@@ -1,0 +1,121 @@
+"""Backtest of the band-retest strategy on Binance USDT-M perp history.
+
+One fixed baseline plus variants that each change exactly ONE setting. Variants are
+compared on the in-sample period only; the out-of-sample period is reserved for a
+single final check of the configuration chosen in-sample.
+
+Usage:
+    python scripts/run_bandretest_backtest.py                      # in-sample variant table
+    python scripts/run_bandretest_backtest.py --period oos --variants base
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from concurrent.futures import ProcessPoolExecutor
+from dataclasses import replace
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from src.bandretest.engine import ENTRY_TFS, Params, load_symbol, run_stream, trades_frame
+
+DEFAULT_SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT", "BNBUSDT", "ZECUSDT"]
+IS_END = "2025-01-01"
+
+BASE = Params()
+VARIANTS: dict[str, Params] = {
+    "base": BASE,
+    "entry_close": replace(BASE, entry_mode="close"),
+    "sl_buf_0.3%": replace(BASE, sl_buffer_pct=0.003),
+    "sl_min_0.5%": replace(BASE, sl_min_pct=0.005),
+    "tp_half_trail": replace(BASE, tp_mode="half_trail"),
+    "min_rr_off": replace(BASE, min_rr=0.0),
+    "min_rr_1.5": replace(BASE, min_rr=1.5),
+    "retests_unlimited": replace(BASE, max_retests=0),
+    "htf_filter_off": replace(BASE, htf_inside_filter=False),
+    "zone_filter_off": replace(BASE, zone_filter=False),
+    "no_be_no_trail": replace(BASE, be_trigger_r=1e9),
+}
+
+
+def _run_symbol(args: tuple[str, str, dict[str, Params]]) -> pd.DataFrame:
+    data_dir, symbol, variants = args
+    sd = load_symbol(data_dir, symbol)
+    frames = []
+    for name, p in variants.items():
+        for tf in ENTRY_TFS:
+            trades, _ = run_stream(sd, tf, p)
+            df = trades_frame(trades)
+            if not df.empty:
+                df["variant"] = name
+                frames.append(df)
+    return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+
+
+def summarize(df: pd.DataFrame) -> pd.Series:
+    r = df["r_net"].to_numpy()
+    wins, losses = r[r > 0].sum(), -r[r < 0].sum()
+    cum = np.cumsum(r)
+    dd = (np.maximum.accumulate(np.concatenate([[0.0], cum])) - np.concatenate([[0.0], cum])).max()
+    return pd.Series(
+        {
+            "trades": len(r),
+            "win%": 100.0 * (r > 0).mean(),
+            "avgR_gross": df["r_gross"].mean(),
+            "cost_R": df["cost_r"].mean(),
+            "avgR_net": r.mean(),
+            "totR_net": r.sum(),
+            "PF": wins / losses if losses > 0 else np.inf,
+            "maxDD_R": dd,
+            "avg_sl%": 100.0 * df["sl_pct"].mean(),
+        }
+    )
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--data-dir", default="data/binance")
+    ap.add_argument("--symbols", nargs="+", default=DEFAULT_SYMBOLS)
+    ap.add_argument("--variants", nargs="+", default=list(VARIANTS))
+    ap.add_argument("--period", choices=["is", "oos", "all"], default="is")
+    ap.add_argument("--out", default=None, help="Optional CSV path for all trades")
+    a = ap.parse_args()
+
+    variants = {k: VARIANTS[k] for k in a.variants}
+    with ProcessPoolExecutor(max_workers=4) as pool:
+        frames = list(pool.map(_run_symbol, [(a.data_dir, s, variants) for s in a.symbols]))
+    df = pd.concat(frames, ignore_index=True).sort_values("entry_ns").reset_index(drop=True)
+    cut = pd.Timestamp(IS_END, tz="UTC")
+    if a.period == "is":
+        df = df[df["entry_time"] < cut]
+    elif a.period == "oos":
+        df = df[df["entry_time"] >= cut]
+    if a.out:
+        df.to_csv(a.out, index=False)
+
+    pd.set_option("display.width", 220)
+    pd.set_option("display.float_format", lambda v: f"{v:,.2f}")
+    print(f"\nPeriod: {a.period.upper()}  {df['entry_time'].min():%Y-%m-%d} .. {df['entry_time'].max():%Y-%m-%d}")
+    print("R = result as a multiple of the amount risked on the trade (after fees, slippage, funding)\n")
+    for tf in ENTRY_TFS:
+        sub = df[df["tf"] == tf]
+        tab = sub.groupby("variant", sort=False).apply(summarize, include_groups=False)
+        print(f"=== Timeframe {tf} - all symbols ===")
+        print(tab.reindex(a.variants).to_string(), "\n")
+    if len(a.variants) == 1:
+        sub = df[df["variant"] == a.variants[0]]
+        print("=== Per symbol and timeframe ===")
+        print(sub.groupby(["symbol", "tf"]).apply(summarize, include_groups=False).to_string(), "\n")
+        print("=== Per year ===")
+        print(sub.groupby([sub["entry_time"].dt.year, "tf"]).apply(summarize, include_groups=False).to_string(), "\n")
+        print("=== Per exit reason ===")
+        print(sub.groupby(["tf", "reason"])["r_net"].agg(["count", "mean", "sum"]).to_string())
+
+
+if __name__ == "__main__":
+    main()

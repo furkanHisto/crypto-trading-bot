@@ -1,0 +1,10 @@
+# Eigen steun- en weerstandsniveaus per munt (Binance-symbool).
+# Eén prijs of een zone [laag, hoog]. Voeg toe of verwijder wat je wilt.
+# Deze niveaus gelden voor live/paper trading, niet voor de backtest.
+BTCUSDT:
+  - [92000, 95000]
+  - [72000, 74000]
+  - [57800, 60000]
+  - 50100
+  - 34400
+  - 27200

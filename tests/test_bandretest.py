@@ -1,0 +1,177 @@
+"""Tests for the band-retest strategy (src/bandretest)."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from src.bandretest.engine import Params, run_stream, symbol_from_5m
+from src.bandretest.levels import find_pivots, weekly_zones
+
+FIVE_MIN_MS = 300_000
+# No filters / targets so a test isolates the entry and stop logic.
+PLAIN = replace(Params(), htf_inside_filter=False, zone_filter=False, min_rr=0.0)
+
+
+def make_5m(closes_15m: list[float], overrides: dict[int, dict] | None = None) -> pd.DataFrame:
+    """Three flat 5m candles per 15m close; ``overrides[i]`` sets high/low of 15m candle ``i``.
+
+    The override is applied to the middle 5m candle so the 15m candle gets that wick.
+    """
+    rows = []
+    prev = closes_15m[0]
+    for i, c in enumerate(closes_15m):
+        ov = (overrides or {}).get(i, {})
+        for k in range(3):
+            o = prev if k == 0 else c
+            hi, lo = max(o, c), min(o, c)
+            if k == 1:
+                hi, lo = max(hi, ov.get("high", hi)), min(lo, ov.get("low", lo))
+            rows.append(
+                {
+                    "open_time": (i * 3 + k) * FIVE_MIN_MS,
+                    "open": o,
+                    "high": hi,
+                    "low": lo,
+                    "close": c,
+                    "volume": 1.0,
+                }
+            )
+        prev = c
+    return pd.DataFrame(rows)
+
+
+def base_path() -> list[float]:
+    """40 flat candles, a dip below the band, then a breakout above it that holds."""
+    return [100.0] * 40 + [97.0] * 6 + [103.0] * 4
+
+
+def run(closes, overrides=None, params=PLAIN):
+    sd = symbol_from_5m("TEST", make_5m(closes, overrides))
+    trades, stats = run_stream(sd, "15m", params)
+    return sd, trades, stats
+
+
+def test_no_entry_on_breakout_candle_and_none_without_retest():
+    _, trades, _ = run(base_path() + [103.0] * 5)
+    assert trades == []
+
+
+def test_retest_long_fills_at_band_edge_of_last_closed_candle():
+    closes = base_path() + [103.0]
+    j = len(closes) - 1  # this candle wicks down into the band
+    sd, trades, _ = run(closes, {j: {"low": 99.0}})
+    e = sd.tfs["15m"]
+    assert len(trades) == 1
+    t = trades[0]
+    assert t["dir"] == 1
+    assert t["entry"] == pytest.approx(e.upper[j - 1])  # band of the previous, closed candle
+    assert t["retest_no"] == 1
+    expected_sl = max(e.lower[j - 1] * (1 - PLAIN.sl_buffer_pct), t["entry"] * (1 - PLAIN.sl_max_pct))
+    assert t["sl"] == pytest.approx(expected_sl)
+
+
+def test_stop_never_further_than_one_percent():
+    # A violent swing makes the band several percent wide.
+    closes = [100.0] * 40 + [80.0] * 8 + [130.0] * 4 + [130.0]
+    j = len(closes) - 1
+    sd, trades, _ = run(closes, {j: {"low": 100.0}})
+    e = sd.tfs["15m"]
+    t = trades[0]
+    # The band is wide here (far side more than 1% away), so the cap must bind.
+    assert e.lower[j - 1] < t["entry"] * 0.99
+    assert t["sl_pct"] == pytest.approx(0.01)
+
+
+def test_fill_candle_that_also_hits_stop_is_a_full_loss():
+    closes = base_path() + [103.0]
+    j = len(closes) - 1
+    _, trades, _ = run(closes, {j: {"low": 90.0}})  # wick through band AND stop
+    t = trades[0]
+    assert t["reason"] == "SL"
+    assert t["r_gross"] == pytest.approx(-1.0)
+    assert t["r_net"] < -1.0  # fees and slippage come on top
+
+
+def test_retest_after_window_is_ignored():
+    closes = base_path() + [103.0] * (PLAIN.retest_window + 2)
+    j = len(closes) - 1
+    _, trades, _ = run(closes, {j: {"low": 99.0}})
+    assert trades == []
+
+
+def test_close_through_band_flips_setup_to_short():
+    # Breakout up, then a candle closes below the band: new breakout down, short on retest.
+    closes = base_path() + [96.0, 96.0, 96.0]
+    j = len(closes) - 1
+    sd, trades, _ = run(closes, {j: {"high": 101.5}})
+    shorts = [t for t in trades if t["dir"] == -1]
+    assert len(shorts) == 1
+    assert shorts[0]["entry"] == pytest.approx(sd.tfs["15m"].lower[j - 1])
+
+
+def test_new_retest_needs_a_candle_that_does_not_touch():
+    closes = base_path() + [103.0, 103.0]
+    j = len(closes) - 1
+    # Two consecutive touching candles count as one retest.
+    _, _, stats = run(closes, {j - 1: {"low": 99.8}, j: {"low": 99.8}})
+    assert stats["retests"] == 1
+
+
+def test_costs_match_fee_schedule():
+    closes = base_path() + [103.0] + [106.0] * 3
+    j = len(base_path())
+    p = replace(PLAIN, be_trigger_r=1e9)
+    _, trades, _ = run(closes, {j: {"low": 99.8}}, p)
+    t = trades[0]
+    # No target available in this synthetic series, so the trade runs to end of data.
+    assert t["reason"] == "EOD"
+    dist = t["entry"] - t["sl"]
+    gross = (t["exit_price"] - t["entry"]) / dist
+    cost = (t["entry"] * p.maker_fee + t["exit_price"] * (p.taker_fee + p.slippage)) / dist
+    assert t["r_gross"] == pytest.approx(gross)
+    assert t["r_net"] == pytest.approx(gross - cost)
+
+
+def test_no_look_ahead_truncating_future_keeps_past_entries():
+    rng = np.random.default_rng(7)
+    closes = (100 * np.exp(np.cumsum(rng.normal(0, 0.004, 1500)))).tolist()
+    full = make_5m(closes)
+    cut = 1000 * 3
+    _, tr_full, _ = run(closes)
+    sd_cut = symbol_from_5m("TEST", full.iloc[:cut])
+    tr_cut, _ = run_stream(sd_cut, "15m", PLAIN)
+    cut_ns = cut * FIVE_MIN_MS * 1_000_000
+    key = lambda t: (t["entry_ns"], t["dir"], round(t["entry"], 8), round(t["sl"], 8))
+    past_full = [key(t) for t in tr_full if t["exit_ns"] < cut_ns]
+    past_cut = [key(t) for t in tr_cut if t["exit_ns"] < cut_ns]
+    assert len(past_full) > 5
+    assert past_full == past_cut
+
+
+def test_pivot_only_visible_after_right_side_confirmation():
+    high = np.array([1, 2, 3, 9, 3, 2, 1, 1, 1], dtype=float)
+    low = high - 0.5
+    close = high - 0.25
+    close_ns = (np.arange(len(high)) + 1) * 10
+    piv = find_pivots(high, low, close, close_ns, left=2, right=2)
+    tops = piv.price[piv.is_high]
+    assert tops.tolist() == [9.0]
+    assert piv.active_from_ns[piv.is_high][0] == close_ns[3 + 2]
+    assert piv.active(close_ns[4])[0].size == 0  # not yet confirmed
+
+
+def test_weekly_zone_needs_two_touches_and_is_causal():
+    high = np.array([1, 2, 10, 2, 1, 2, 10.1, 2, 1, 1], dtype=float)
+    low = high - 0.5
+    close = high - 0.25
+    close_ns = (np.arange(len(high)) + 1) * 10
+    piv = find_pivots(high, low, close, close_ns, left=2, right=2, expire_on_break=False)
+    zones = weekly_zones(piv, half_width_pct=0.0, cluster_pct=0.02, min_touches=2)
+    lo_before, _ = zones.active(close_ns[7])  # second top not yet confirmed
+    lo_after, hi_after = zones.active(close_ns[8])
+    assert not any(abs(v - 10.0) < 0.2 for v in lo_before)
+    assert any(abs(a - 10.0) < 1e-9 and abs(b - 10.1) < 1e-9 for a, b in zip(lo_after, hi_after))
