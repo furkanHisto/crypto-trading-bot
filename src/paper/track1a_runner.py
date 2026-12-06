@@ -1005,11 +1005,15 @@ def _execute_track1a_state_transition(
                     event_type=AlertEventType.DAILY_HEARTBEAT,
                     timestamp_utc=global_latest_close,
                     timeframe=tf,
+                    initial_equity_usd=cfg.initial_equity_usd,
                     realized_equity_usd=realized_equity,
                     unrealized_pnl_usd=unreal_total,
                     drawdown_pct=max(0.0, dd_pct),
                     cumulative_r=cumulative_r,
                     open_positions_count=open_cnt,
+                    open_positions_summary=[
+                        (s, p.direction) for s, p in sorted(open_positions.items())
+                    ],
                     open_risk_usd=open_r_usd,
                     open_risk_pct=open_r_pct,
                     cycle_closed_count=positions_closed,

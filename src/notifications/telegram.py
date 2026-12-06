@@ -41,6 +41,7 @@ class AlertEventType(StrEnum):
     STOP_TRAILED = "STOP_TRAILED"
     POSITION_CLOSED = "POSITION_CLOSED"
     DAILY_HEARTBEAT = "DAILY_HEARTBEAT"
+    WARNING = "WARNING"
 
 
 class AlertEvent(BaseModel):
@@ -82,11 +83,13 @@ class AlertEvent(BaseModel):
     r_multiple: float | None = None
     locked_r: float | None = None
 
+    initial_equity_usd: float | None = None
     realized_equity_usd: float | None = None
     unrealized_pnl_usd: float | None = None
     drawdown_pct: float | None = None
     cumulative_r: float | None = None
     open_positions_count: int = 0
+    open_positions_summary: list[tuple[str, str]] = Field(default_factory=list)
     open_risk_usd: float = 0.0
     open_risk_pct: float = 0.0
 
@@ -130,14 +133,55 @@ def format_price(value: float | None) -> str:
     return f"{value:,.5f}"
 
 
+_TRACK_LABELS: dict[str, str] = {
+    "trend_breakout_v1": "Track 1A",
+    "mwhalekiller_scanner_v1": "Track 2",
+}
+
+
+def _track_label(strategy_id: str) -> str:
+    return _TRACK_LABELS.get(strategy_id, strategy_id)
+
+
+def _direction_emoji(direction: str | None) -> str:
+    norm = (direction or "").strip().upper()
+    if norm == "LONG":
+        return "🟩"
+    if norm == "SHORT":
+        return "🟥"
+    return "▫️"
+
+
 def _short_symbol(symbol: str | None) -> str:
     if not symbol:
         return "PORTFOLIO"
     return symbol.split(":")[0]
 
 
+def _base_coin(symbol: str) -> str:
+    return symbol.split(":")[0].split("/")[0]
+
+
 def _fmt_utc(dt: datetime) -> str:
     return dt.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
+
+
+def _fmt_signed_usd(value: float) -> str:
+    sign = "+" if value >= 0.0 else "-"
+    return f"{sign}${abs(value):,.2f}"
+
+
+def _fmt_hold(hold_hours: float | None) -> str:
+    if hold_hours is None:
+        return ""
+    if hold_hours >= 48.0:
+        days = hold_hours / 24.0
+        if abs(days - round(days)) < 0.05:
+            return f" ({round(days)}d)"
+        return f" ({days:.1f}d)"
+    if abs(hold_hours - round(hold_hours)) < 0.05:
+        return f" ({round(hold_hours)}h)"
+    return f" ({hold_hours:.1f}h)"
 
 
 def _bold(text: str, html_mode: bool) -> str:
@@ -152,14 +196,27 @@ def _esc(text: str, html_mode: bool) -> str:
     return html.escape(text) if html_mode else text
 
 
+def _safe_write_stream(stream: TextIO, text: str) -> None:
+    """Write UTF-8 emoji text safely even to legacy Windows ``cp1252`` streams."""
+    try:
+        stream.write(text)
+    except UnicodeEncodeError:
+        enc = getattr(stream, "encoding", None) or "ascii"
+        safe = text.encode(enc, errors="replace").decode(enc, errors="replace")
+        stream.write(safe)
+    stream.flush()
+
+
 def format_alert_message(event: AlertEvent, *, html_mode: bool = True) -> str:
-    """Render a compact, safe Telegram (HTML) or plain-text console alert message."""
-    tag = f"[PAPER | {event.strategy_id}]"
+    """Render a compact, mobile-scannable Telegram (HTML) or plain-text alert message."""
+    track = _track_label(event.strategy_id)
     coin = _short_symbol(event.symbol)
     ts_str = _fmt_utc(event.timestamp_utc)
+    badge = f"[PAPER | {track}] · {ts_str}"
 
     if event.event_type is AlertEventType.ENTRY_CONFIRMED:
-        side = event.direction or "?"
+        side = (event.direction or "?").upper()
+        d_emoji = _direction_emoji(side)
         sl_dist_str = ""
         if event.entry_price and event.initial_sl and event.entry_price > 0.0:
             dist_pct = abs(event.entry_price - event.initial_sl) / event.entry_price * 100.0
@@ -170,113 +227,139 @@ def format_alert_message(event: AlertEvent, *, html_mode: bool = True) -> str:
             else ""
         )
         lev_val = event.effective_leverage or 0.0
-        lev_cap = " (CAP)" if event.leverage_capped else ""
+        lev_cap = " CAP" if event.leverage_capped else ""
         risk_usd = event.risk_usd or 0.0
         risk_pct = (event.risk_pct or 0.0) * 100.0
         notional = event.notional_usd or 0.0
         lines = [
-            f"{_bold(f'ENTRY {side} {coin}', html_mode)} ({_esc(event.timeframe, html_mode)})",
-            _esc(f"{tag} | {ts_str}", html_mode),
+            _bold(f"{d_emoji} {side} · {coin} ({event.timeframe})", html_mode),
+            _esc(badge, html_mode),
             (
                 f"Entry: {_code(format_price(event.entry_price), html_mode)} "
-                f"(fill {_code(format_price(event.fill_price), html_mode)}){_esc(fill_note, html_mode)}"
+                f"(fill {_code(format_price(event.fill_price), html_mode)})"
+                f"{_esc(fill_note, html_mode)}"
             ),
-            f"Initial SL: {_code(format_price(event.initial_sl), html_mode)}{_esc(sl_dist_str, html_mode)}",
+            f"SL: {_code(format_price(event.initial_sl), html_mode)}{_esc(sl_dist_str, html_mode)}",
             (
-                f"Risk: {_code(f'${risk_usd:,.2f}', html_mode)} ({risk_pct:.2f}%) | "
-                f"Lev: {_code(f'{lev_val:.2f}x{lev_cap}', html_mode)} | "
-                f"Notional: {_code(f'${notional:,.2f}', html_mode)}"
-            ),
-            (
-                f"Portfolio Heat: {_code(f'{event.open_risk_pct:.2f}%', html_mode)} "
-                f"({event.open_positions_count} open, ${event.open_risk_usd:,.2f})"
-            ),
-        ]
-        return "\n".join(lines)
-
-    if event.event_type is AlertEventType.STOP_TRAILED:
-        side = event.direction or "?"
-        mode_lbl = event.exit_mode or "trail"
-        if event.exit_lookback is not None and mode_lbl == "donchian_half":
-            mode_lbl = f"donchian_half M={event.exit_lookback}"
-        locked_part = f" | Locked: {event.locked_r:+.2f}R" if event.locked_r is not None else ""
-        lines = [
-            f"{_bold(f'STOP TRAILED {side} {coin}', html_mode)} ({_esc(event.timeframe, html_mode)})",
-            _esc(f"{tag} | {ts_str}", html_mode),
-            (
-                f"Stop: {_code(format_price(event.prev_stop), html_mode)} -> "
-                f"{_code(format_price(event.active_stop), html_mode)} "
-                f"({_esc(mode_lbl, html_mode)}{_esc(locked_part, html_mode)})"
+                f"Size: {_code(f'${notional:,.2f}', html_mode)} · "
+                f"{_code(f'{lev_val:.2f}x{lev_cap}', html_mode)} · "
+                f"Risk {_code(f'${risk_usd:,.2f}', html_mode)} ({risk_pct:.2f}%)"
             ),
             (
-                f"Portfolio Heat: {_code(f'{event.open_risk_pct:.2f}%', html_mode)} "
+                f"Heat: {_code(f'{event.open_risk_pct:.2f}%', html_mode)} "
                 f"({event.open_positions_count} open)"
             ),
         ]
         return "\n".join(lines)
 
-    if event.event_type is AlertEventType.POSITION_CLOSED:
-        side = event.direction or "?"
-        reason = event.exit_reason or "CLOSED"
-        net = event.net_pnl_usd or 0.0
-        rmult = event.r_multiple or 0.0
-        gross = event.gross_pnl_usd or 0.0
-        slip = event.slippage_usd or 0.0
-        fees = event.fees_usd or 0.0
-        fund = event.funding_pnl_usd or 0.0
-        hold_h = event.hold_hours or 0.0
-        eq = event.realized_equity_usd or 0.0
-        dd = event.drawdown_pct or 0.0
+    if event.event_type is AlertEventType.STOP_TRAILED:
+        side = (event.direction or "?").upper()
+        d_emoji = _direction_emoji(side)
+        meta_parts: list[str] = []
+        if event.exit_mode == "donchian_half" and event.exit_lookback is not None:
+            meta_parts.append(f"M={event.exit_lookback}")
+        elif event.exit_mode:
+            meta_parts.append(event.exit_mode)
+        if event.locked_r is not None:
+            meta_parts.append(f"{event.locked_r:+.2f}R")
+        meta_str = f" ({' · '.join(meta_parts)})" if meta_parts else ""
         lines = [
+            _bold(f"🔄 SL UPDATE · {coin} ({event.timeframe})", html_mode),
+            _esc(badge, html_mode),
             (
-                f"{_bold(f'CLOSED {side} {coin}', html_mode)} — "
-                f"{_esc(reason, html_mode)} ({_code(f'{net:+,.2f} USD / {rmult:+.2f}R', html_mode)})"
-            ),
-            _esc(f"{tag} | {ts_str} | Hold: {hold_h:.1f}h", html_mode),
-            (
-                f"Fill: {_code(format_price(event.fill_price), html_mode)} -> "
-                f"{_code(format_price(event.exit_fill_price), html_mode)} "
-                f"(stop {_code(format_price(event.active_stop), html_mode)})"
-            ),
-            _esc(
-                f"Gross: {gross:+,.2f} | Slip: -{slip:,.2f} | Fees: -{fees:,.2f} | Fund: {fund:+,.2f}",
-                html_mode,
+                f"{d_emoji} {_esc(side, html_mode)} · "
+                f"Entry: {_code(format_price(event.entry_price), html_mode)}"
             ),
             (
-                f"Equity: {_code(f'${eq:,.2f}', html_mode)} | DD: {dd:.2f}% | "
-                f"Heat: {event.open_risk_pct:.2f}% ({event.open_positions_count} open)"
+                f"SL: {_code(format_price(event.prev_stop), html_mode)} → "
+                f"{_code(format_price(event.active_stop), html_mode)}"
+                f"{_esc(meta_str, html_mode)}"
             ),
         ]
+        return "\n".join(lines)
+
+    if event.event_type is AlertEventType.POSITION_CLOSED:
+        side = (event.direction or "?").upper()
+        d_emoji = _direction_emoji(side)
+        reason = event.exit_reason or "CLOSED"
+        net = event.net_pnl_usd or 0.0
+        status_emoji = "✅" if net >= 0.0 else "❌"
+        rmult = event.r_multiple or 0.0
+        entry_ref = event.fill_price if event.fill_price is not None else event.entry_price
+        exit_ref = event.exit_fill_price if event.exit_fill_price is not None else event.exit_price
+        hold_part = _fmt_hold(event.hold_hours)
+        eq = event.realized_equity_usd
+        eq_part = f" · Eq {_code(f'${eq:,.2f}', html_mode)}" if eq is not None else ""
+        lines = [
+            _bold(f"{status_emoji} CLOSED · {coin} ({event.timeframe})", html_mode),
+            _esc(badge, html_mode),
+            (
+                f"{d_emoji} {_esc(side, html_mode)} · "
+                f"{_code(format_price(entry_ref), html_mode)} → "
+                f"{_code(format_price(exit_ref), html_mode)}{_esc(hold_part, html_mode)}"
+            ),
+            f"Net PnL: {_code(_fmt_signed_usd(net), html_mode)} ({rmult:+.2f}R)",
+            f"Reason: {_esc(reason, html_mode)}{eq_part}",
+        ]
+        return "\n".join(lines)
+
+    if event.event_type is AlertEventType.WARNING:
+        lines = [
+            _bold(f"⚠️ WARNING · {track}", html_mode),
+            _esc(badge, html_mode),
+        ]
+        if event.warnings:
+            for item in event.warnings[:3]:
+                prefix = f"{coin}: " if event.symbol and not item.startswith(coin) else ""
+                lines.append(_esc(f"{prefix}{item}", html_mode))
+            if len(event.warnings) > 3:
+                lines.append(_esc(f"(+{len(event.warnings) - 3} more)", html_mode))
+        else:
+            fallback_msg = f"{coin}: warning" if event.symbol else "Unspecified warning"
+            lines.append(_esc(fallback_msg, html_mode))
         return "\n".join(lines)
 
     # DAILY_HEARTBEAT
     eq = event.realized_equity_usd or 0.0
     unreal = event.unrealized_pnl_usd or 0.0
-    total_eq = eq + unreal
     dd = event.drawdown_pct or 0.0
-    cum_r = event.cumulative_r or 0.0
+    ret_part = ""
+    if event.initial_equity_usd is not None and event.initial_equity_usd > 0.0:
+        ret_pct = (eq - event.initial_equity_usd) / event.initial_equity_usd * 100.0
+        ret_part = f" ({ret_pct:+.2f}%)"
+
+    if event.open_positions_summary:
+        chips = ", ".join(
+            f"{_direction_emoji(side)} {_base_coin(sym)}"
+            for sym, side in event.open_positions_summary
+        )
+        open_count = event.open_positions_count or len(event.open_positions_summary)
+        open_part = f"Open ({open_count}): {_esc(chips, html_mode)}"
+    elif event.open_positions_count == 0:
+        open_part = "Open: 0 (flat)"
+    else:
+        open_part = f"Open: {event.open_positions_count} (Heat {event.open_risk_pct:.2f}%)"
+
+    skip_part = f" · {event.cycle_skipped_count} skip" if event.cycle_skipped_count > 0 else ""
     lines = [
-        f"{_bold('DAILY HEARTBEAT', html_mode)} — {_esc(event.strategy_id, html_mode)} ({_esc(event.timeframe, html_mode)})",
-        _esc(f"Bar Close: {ts_str}", html_mode),
+        _bold(f"📊 HEARTBEAT · {track}", html_mode),
+        _esc(f"[PAPER | {track}] · {ts_str} ({event.timeframe})", html_mode),
         (
-            f"Realized: {_code(f'${eq:,.2f}', html_mode)} | "
-            f"Unrealized: {_code(f'{unreal:+,.2f}', html_mode)} | "
-            f"Total: {_code(f'${total_eq:,.2f}', html_mode)}"
+            f"Equity: {_code(f'${eq:,.2f}', html_mode)}{_esc(ret_part, html_mode)} · "
+            f"uPnL {_code(_fmt_signed_usd(unreal), html_mode)}"
         ),
-        (
-            f"DD: {dd:.2f}% | CumR: {cum_r:+.2f}R | "
-            f"Open: {event.open_positions_count} (Heat {event.open_risk_pct:.2f}%)"
-        ),
+        f"DD: {dd:.2f}% · {open_part}",
         _esc(
-            f"Cycle: opened={event.cycle_opened_count}, trailed={event.cycle_trailed_count}, "
-            f"closed={event.cycle_closed_count}, skipped={event.cycle_skipped_count}",
+            f"Cycle: +{event.cycle_opened_count} open · "
+            f"{event.cycle_trailed_count} trail · "
+            f"{event.cycle_closed_count} close{skip_part}",
             html_mode,
         ),
     ]
     if event.warnings:
         warn_preview = "; ".join(event.warnings[:3])
         extra = f" (+{len(event.warnings) - 3} more)" if len(event.warnings) > 3 else ""
-        lines.append(_esc(f"Warnings: {warn_preview}{extra}", html_mode))
+        lines.append(_esc(f"⚠️ {warn_preview}{extra}", html_mode))
     return "\n".join(lines)
 
 
@@ -287,11 +370,11 @@ def _default_urllib_transport(
 ) -> tuple[int, str]:
     if not url.startswith(f"{_TELEGRAM_API_BASE}/"):
         raise ValueError("Refusing to dispatch Telegram request to unexpected host.")
-    body = json.dumps(payload).encode("utf-8")
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(
         url,
         data=body,
-        headers={"Content-Type": "application/json"},
+        headers={"Content-Type": "application/json; charset=utf-8"},
         method="POST",
     )
     with urllib.request.urlopen(req, timeout=timeout_seconds) as resp:
@@ -345,8 +428,10 @@ class TelegramNotifier:
 
         if dry_run:
             plain = format_alert_message(event, html_mode=False)
-            self._output_stream.write(f"--- ALERT ({event.event_type.value}) ---\n{plain}\n\n")
-            self._output_stream.flush()
+            _safe_write_stream(
+                self._output_stream,
+                f"--- ALERT ({event.event_type.value}) ---\n{plain}\n\n",
+            )
             return DispatchResult(
                 event_type=event.event_type,
                 symbol=event.symbol,

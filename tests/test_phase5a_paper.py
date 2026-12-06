@@ -438,7 +438,10 @@ def test_phase5a_config_defaults_and_backward_compatibility(
         "AVAX/USDT:USDT",
     ]
     assert settings.paper_trading.db_path == Path("data/state/bot_state.db")
-    assert settings.telegram.enabled is False
+    assert isinstance(settings.telegram.enabled, bool)
+    assert settings.telegram.parse_mode == "HTML"
+    # Safe Pydantic default when omitted from YAML is strictly disabled.
+    assert TelegramConfig().enabled is False
 
     # Legacy YAML without Phase 5A keys still loads cleanly via default_factory.
     legacy = tmp_path / "legacy.yaml"
@@ -503,7 +506,8 @@ async def test_idempotency_double_run_and_db_unique_constraints(tmp_path: Path) 
         AlertEventType.ENTRY_CONFIRMED,
         AlertEventType.DAILY_HEARTBEAT,
     ]
-    assert "ENTRY LONG BTC/USDT" in buf1.getvalue()
+    assert "🟩 LONG · BTC/USDT (1d)" in buf1.getvalue()
+    assert "[PAPER | Track 1A]" in buf1.getvalue()
 
     # Snapshot exact DB row counts after first run.
     with StateDB(settings.paper_trading.db_path) as db:
@@ -1173,7 +1177,8 @@ async def test_telegram_mock_dry_run_redaction_and_failure_isolation(
     assert dry_res.dry_run is True
     assert dry_res.sent is False
     assert len(calls) == 0
-    assert "ENTRY LONG BTC/USDT" in console_buf.getvalue()
+    assert "🟩 LONG · BTC/USDT (1d)" in console_buf.getvalue()
+    assert "[PAPER | Track 1A]" in console_buf.getvalue()
     assert "$100.00" in console_buf.getvalue()
     assert "0.14x" in console_buf.getvalue()
     assert "2.00%" in console_buf.getvalue()
@@ -1187,7 +1192,8 @@ async def test_telegram_mock_dry_run_redaction_and_failure_isolation(
     assert sent_url.endswith("/sendMessage")
     assert sent_payload["chat_id"] == "-100123456789"
     assert sent_payload["parse_mode"] == "HTML"
-    assert "<b>ENTRY LONG BTC/USDT</b>" in sent_payload["text"]
+    assert "<b>🟩 LONG · BTC/USDT (1d)</b>" in sent_payload["text"]
+    assert ":USDT" not in sent_payload["text"]
     assert sent_timeout == 5.0
 
     # HTML escaping check on warning content containing <script> / &.
@@ -1277,7 +1283,7 @@ def test_cli_offline_dry_run_and_status(tmp_path: Path, capsys: pytest.CaptureFi
     )
     assert rc1 == 0
     out1 = capsys.readouterr().out
-    assert "ENTRY LONG BTC/USDT" in out1
+    assert "🟩 LONG · BTC/USDT (1d)" in out1
     assert "opened=1" in out1
 
     rc_status = cli_main(["--config", str(cfg_path), "--env-file", "", "--status"])
@@ -1285,3 +1291,150 @@ def test_cli_offline_dry_run_and_status(tmp_path: Path, capsys: pytest.CaptureFi
     out_status = capsys.readouterr().out
     assert "Paper Portfolio Status: trend_breakout_v1 (1d)" in out_status
     assert "BTC/USDT:USDT" in out_status
+
+
+def test_telegram_formatter_emojis_compactness_html_and_cp1252_safety() -> None:
+    ts = datetime(2026, 12, 5, 0, 0, tzinfo=UTC)
+
+    # 1. LONG & SHORT entries
+    long_entry = AlertEvent(
+        strategy_id="trend_breakout_v1",
+        event_type=AlertEventType.ENTRY_CONFIRMED,
+        timestamp_utc=ts,
+        timeframe="1d",
+        symbol="BTC/USDT:USDT",
+        direction="LONG",
+        entry_price=95_000.0,
+        fill_price=95_019.0,
+        fill_source=FILL_SOURCE_NEXT_BAR_OPEN,
+        initial_sl=88_000.0,
+        risk_usd=100.0,
+        risk_pct=0.01,
+        notional_usd=1_357.14,
+        effective_leverage=0.14,
+        open_positions_count=1,
+        open_risk_pct=1.0,
+    )
+    short_entry = long_entry.model_copy(
+        update={"symbol": "SOL/USDT:USDT", "direction": "SHORT", "entry_price": 57.56, "fill_price": 57.548, "initial_sl": 73.987}
+    )
+    long_txt = format_alert_message(long_entry, html_mode=False)
+    short_txt = format_alert_message(short_entry, html_mode=False)
+    assert long_txt.splitlines()[0] == "🟩 LONG · BTC/USDT (1d)"
+    assert short_txt.splitlines()[0] == "🟥 SHORT · SOL/USDT (1d)"
+    assert "[PAPER | Track 1A]" in long_txt
+    assert ":USDT" not in long_txt and ":USDT" not in short_txt
+    assert len(long_txt.splitlines()) <= 6 and len(long_txt) <= 320
+    assert len(short_txt.splitlines()) <= 6 and len(short_txt) <= 320
+
+    # Track 2 badge readiness
+    t2_entry = long_entry.model_copy(update={"strategy_id": "mwhalekiller_scanner_v1", "timeframe": "4h"})
+    assert "[PAPER | Track 2]" in format_alert_message(t2_entry, html_mode=False)
+
+    # 2. Trailing SL update
+    trail_ev = AlertEvent(
+        strategy_id="trend_breakout_v1",
+        event_type=AlertEventType.STOP_TRAILED,
+        timestamp_utc=ts,
+        timeframe="1d",
+        symbol="BTC/USDT:USDT",
+        direction="LONG",
+        entry_price=95_000.0,
+        prev_stop=88_000.0,
+        active_stop=92_400.0,
+        exit_mode="donchian_half",
+        exit_lookback=20,
+        locked_r=-0.37,
+    )
+    trail_txt = format_alert_message(trail_ev, html_mode=False)
+    assert trail_txt.splitlines()[0] == "🔄 SL UPDATE · BTC/USDT (1d)"
+    assert "🟩 LONG · Entry: 95,000.00" in trail_txt
+    assert "88,000.00 → 92,400.00" in trail_txt
+    assert len(trail_txt.splitlines()) <= 5 and len(trail_txt) <= 260
+
+    # 3. Exits: win (>0), breakeven (==0 -> ✅), loss (<0 -> ❌)
+    win_ev = AlertEvent(
+        strategy_id="trend_breakout_v1",
+        event_type=AlertEventType.POSITION_CLOSED,
+        timestamp_utc=ts,
+        timeframe="1d",
+        symbol="BTC/USDT:USDT",
+        direction="LONG",
+        fill_price=95_019.0,
+        exit_fill_price=108_500.0,
+        exit_reason="DONCHIAN_EXIT",
+        hold_hours=312.0,
+        net_pnl_usd=182.40,
+        r_multiple=1.82,
+        realized_equity_usd=10_182.40,
+    )
+    be_ev = win_ev.model_copy(update={"net_pnl_usd": 0.0, "r_multiple": 0.0})
+    loss_ev = win_ev.model_copy(
+        update={
+            "symbol": "ETH/USDT:USDT",
+            "direction": "SHORT",
+            "net_pnl_usd": -102.30,
+            "r_multiple": -1.02,
+            "exit_reason": "INITIAL_SL",
+            "hold_hours": 24.0,
+            "realized_equity_usd": 9_897.70,
+        }
+    )
+    win_txt = format_alert_message(win_ev, html_mode=False)
+    be_txt = format_alert_message(be_ev, html_mode=False)
+    loss_txt = format_alert_message(loss_ev, html_mode=False)
+    assert win_txt.splitlines()[0] == "✅ CLOSED · BTC/USDT (1d)"
+    assert "+$182.40 (+1.82R)" in win_txt
+    assert "(13d)" in win_txt
+    assert be_txt.splitlines()[0] == "✅ CLOSED · BTC/USDT (1d)"
+    assert loss_txt.splitlines()[0] == "❌ CLOSED · ETH/USDT (1d)"
+    assert "🟥 SHORT" in loss_txt
+    assert "-$102.30 (-1.02R)" in loss_txt
+    assert len(win_txt.splitlines()) <= 5 and len(win_txt) <= 280
+    assert len(loss_txt.splitlines()) <= 5 and len(loss_txt) <= 280
+
+    # 4. Heartbeat with % vs start equity and compact coin chips
+    hb_ev = AlertEvent(
+        strategy_id="trend_breakout_v1",
+        event_type=AlertEventType.DAILY_HEARTBEAT,
+        timestamp_utc=ts,
+        timeframe="1d",
+        initial_equity_usd=10_000.0,
+        realized_equity_usd=10_250.0,
+        unrealized_pnl_usd=-12.50,
+        drawdown_pct=1.25,
+        open_positions_count=2,
+        open_positions_summary=[("BTC/USDT:USDT", "LONG"), ("SOL/USDT:USDT", "SHORT")],
+        cycle_opened_count=1,
+        cycle_trailed_count=1,
+        cycle_closed_count=0,
+    )
+    hb_txt = format_alert_message(hb_ev, html_mode=False)
+    assert hb_txt.splitlines()[0] == "📊 HEARTBEAT · Track 1A"
+    assert "[PAPER | Track 1A]" in hb_txt
+    assert "$10,250.00 (+2.50%)" in hb_txt
+    assert "-$12.50" in hb_txt
+    assert "🟩 BTC, 🟥 SOL" in hb_txt
+    assert len(hb_txt.splitlines()) <= 6 and len(hb_txt) <= 320
+
+    # 5. Standalone WARNING with HTML escaping
+    warn_ev = AlertEvent(
+        strategy_id="trend_breakout_v1",
+        event_type=AlertEventType.WARNING,
+        timestamp_utc=ts,
+        timeframe="1d",
+        symbol="SOL/USDT:USDT",
+        warnings=["<gap & stale> bar detected"],
+    )
+    warn_html = format_alert_message(warn_ev, html_mode=True)
+    assert warn_html.splitlines()[0] == "<b>⚠️ WARNING · Track 1A</b>"
+    assert "&lt;gap &amp; stale&gt;" in warn_html
+    assert "<gap" not in warn_html
+
+    # 6. Windows cp1252 console stream safety (must never raise UnicodeEncodeError)
+    raw_bytes = io.BytesIO()
+    cp1252_stream = io.TextIOWrapper(raw_bytes, encoding="cp1252", errors="strict")
+    notifier = TelegramNotifier(TelegramConfig(enabled=False), output_stream=cp1252_stream)
+    res = notifier.send_event(long_entry, dry_run=True)
+    assert res.dry_run is True
+    assert "BTC/USDT (1d)" in raw_bytes.getvalue().decode("cp1252")
