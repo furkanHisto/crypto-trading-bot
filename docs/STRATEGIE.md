@@ -49,6 +49,23 @@ komt op −0,13 tot −0,16 R per trade.
 Losse controle met andere code: na een retest bereikt de prijs +1% vóór −1% in 50 tot 52%
 van de gevallen. De retest op zich voorspelt de richting dus niet.
 
+## Bredere stop (2020–2024)
+
+Een vaste stop van 2% vanaf de instap haalt de kosten bijna weg, maar er komt geen winst
+voor in de plaats: het resultaat komt uit rond nul.
+
+| Variant | 15m | 1h | 4h |
+|---|---|---|---|
+| Basis (stop 0,1% voorbij band, max 1%) | −0,44 | −0,29 | −0,23 |
+| Vaste stop 1% | −0,08 | −0,07 | −0,08 |
+| Vaste stop 2% | −0,04 | −0,02 | −0,03 |
+| Stop 2% voorbij de band (max 5%) | −0,05 | −0,00 | +0,01 |
+| Vaste stop 2%, 50% bij doel + rest meeschuiven | −0,05 | −0,02 | +0,01 |
+
+Gemiddelde R per trade na kosten. De twee plusjes op 4h (+0,01 R) vallen binnen de
+toevalsmarge en zijn geen bewijs van winst. Leverage verandert deze cijfers niet: die
+bepaalt alleen hoeveel marge een positie vraagt.
+
 ## Opnieuw draaien
 
 ```bash
