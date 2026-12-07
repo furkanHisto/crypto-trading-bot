@@ -157,6 +157,70 @@ def weekly_zones(
     )
 
 
+def weekly_touch_zones(
+    high: np.ndarray,
+    low: np.ndarray,
+    close_ns: np.ndarray,
+    tol_pct: float,
+    min_gap: int,
+    max_pair_age: int,
+    life: int,
+    half_width_pct: float,
+) -> ZoneSet:
+    """Zones where two weekly lows (or two weekly highs) land on almost the same price.
+
+    Unlike ``weekly_zones`` this needs no swing pivot, so a level still counts when a
+    deeper spike sits right next to it. A week's low (high) forms a zone with an earlier
+    weekly low (high) within ``tol_pct``, at least ``min_gap`` and at most ``max_pair_age``
+    weeks back. The zone is visible from the close of the later week and expires ``life``
+    weeks after its last touch; a new touch widens and renews it. Strictly causal.
+    """
+    week_ns = int(np.median(np.diff(close_ns))) if len(close_ns) > 1 else 0
+    live: list[list[float]] = []  # [low, high, last_touch_idx, row of current version]
+    lows: list[float] = []
+    highs: list[float] = []
+    froms: list[int] = []
+    untils: list[int] = []
+    for i in range(len(low)):
+        t = int(close_ns[i])
+        for arr in (low, high):
+            x = float(arr[i])
+            prev = arr[max(0, i - max_pair_age) : max(0, i - min_gap + 1)]
+            near = prev[np.abs(prev - x) <= tol_pct * x]
+            if not near.size:
+                continue
+            a, b = min(float(near.min()), x), max(float(near.max()), x)
+            for z in live:
+                if z[2] + life >= i and a <= z[1] * (1 + tol_pct) and b >= z[0] * (1 - tol_pct):
+                    z[0], z[1], z[2] = min(z[0], a), max(z[1], b), i
+                    untils[int(z[3])] = t
+                    a, b = z[0], z[1]
+                    break
+            else:
+                z = [a, b, i, 0]
+                live.append(z)
+            z[3] = len(lows)
+            lows.append(a * (1.0 - half_width_pct))
+            highs.append(b * (1.0 + half_width_pct))
+            froms.append(t)
+            untils.append(t + life * week_ns)
+    return ZoneSet(
+        np.array(lows, dtype=np.float64),
+        np.array(highs, dtype=np.float64),
+        np.array(froms, dtype=np.int64),
+        np.array(untils, dtype=np.int64),
+    )
+
+
+def concat_zones(a: ZoneSet, b: ZoneSet) -> ZoneSet:
+    return ZoneSet(
+        np.concatenate([a.low, b.low]),
+        np.concatenate([a.high, b.high]),
+        np.concatenate([a.active_from_ns, b.active_from_ns]),
+        np.concatenate([a.active_until_ns, b.active_until_ns]),
+    )
+
+
 def load_manual_levels(path: str | Path, symbol: str) -> ZoneSet:
     """Read manual levels for ``symbol`` from YAML (a price or a ``[low, high]`` pair per entry)."""
     p = Path(path)

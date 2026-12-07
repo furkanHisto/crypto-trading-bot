@@ -114,6 +114,28 @@ VARIANTS: dict[str, Params] = {
         for sl_pct in (1.0, 2.0, 3.0)
         for r in (0.5, 1.0, 1.5, 2.0, 3.0, 5.0)
     },
+    # Extra weekly zones from two weekly lows/highs on almost the same price ("touch"),
+    # with and without the broken-zone rule, on the two best exit versions.
+    **{
+        f"fc{ex_name}{z_name}_sl2%": replace(
+            BASE, breakout_mode="full_candle", sl_min_pct=0.02, sl_max_pct=0.02, **ex, **z
+        )
+        for ex_name, ex in (("", {}), ("_two_step", {"two_step": True}))
+        for z_name, z in (
+            ("_touch", {"zone_touch": True}),
+            ("_touch_flip", {"zone_touch": True, "zone_flip_filter": True}),
+        )
+    },
+    # Exit policy "structural" (break-even at 1.5R, half out at 2R, swing/ATR trail, climax).
+    "fc_struct": replace(BASE, breakout_mode="full_candle", exit_policy="structural", min_rr=0.0),
+    "fc_struct_sl2%": replace(
+        BASE, breakout_mode="full_candle", exit_policy="structural", min_rr=0.0,
+        sl_min_pct=0.02, sl_max_pct=0.02,
+    ),
+    "fc_struct_touch_flip_sl2%": replace(
+        BASE, breakout_mode="full_candle", exit_policy="structural", min_rr=0.0,
+        sl_min_pct=0.02, sl_max_pct=0.02, zone_touch=True, zone_flip_filter=True,
+    ),
     # Wider stops: fixed distance from the entry (entry is at the band edge).
     "sl_fixed_1%": replace(BASE, sl_min_pct=0.01, sl_max_pct=0.01),
     "sl_fixed_2%": replace(BASE, sl_min_pct=0.02, sl_max_pct=0.02),

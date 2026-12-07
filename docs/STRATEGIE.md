@@ -189,6 +189,72 @@ combinatie binnen 1 à 2 procentpunt van wat nodig is. Geen enkele plaatsing van
 doel geeft een duidelijk voordeel. Alleen op 1h scoren verre doelen (3R en verder) iets
 boven de nullijn, binnen de toevalsmarge. De 18 varianten heten `grid_s<stop>_t<doel>`.
 
+## Extra weekly zones (2020–2024)
+
+De oude zoekregel telt alleen weekbodems en -toppen die lager/hoger zijn dan de 3 weken
+ervoor en erna. Daardoor miste de bot bijvoorbeeld ETH 1.600 (weekbodems 1.602,0 en
+1.601,7, met een diepere uitschieter ernaast). Nieuwe, extra regel (`zone_touch`):
+
+- twee weekbodems (of twee weektoppen) binnen 0,25% van elkaar,
+- minstens 4 en hoogstens 52 weken uit elkaar,
+- de zone is zichtbaar vanaf het slot van de tweede week en vervalt 26 weken na de
+  laatste aanraking.
+
+Ruimer dan 0,25% (bijvoorbeeld 1%) levert rond de 100 zones per munt op, met bijna altijd
+een zone vlak bij de prijs; dat is onbruikbaar. Met deze instelling vindt de bot ETH
+1.594–1.610 zelf en vervalt de long van 3 december 2026.
+
+| Variant (hele candle, stop 2%) | 15m | 1h | 4h |
+|---|---|---|---|
+| alles eruit op het doel | −0,02 | −0,00 | −0,07 |
+| + extra zones | −0,02 | +0,00 | −0,06 |
+| + extra zones + gebroken-zone-regel | −0,02 | +0,00 | −0,05 |
+| twee stappen | −0,03 | +0,05 | −0,02 |
+| twee stappen + extra zones | −0,03 | +0,06 | +0,00 |
+| twee stappen + extra zones + gebroken-zone-regel | −0,02 | +0,06 | +0,01 |
+
+De extra zones halen 8 à 11% van de trades weg en maken elke regel een fractie beter.
+Beste versie op 1h: 2.459 trades, +0,06 R ± 0,09; per jaar 2020 +0,03, 2021 +0,07,
+2022 −0,01, 2023 −0,07, 2024 +0,29; zonder de beste 1% van de trades −0,11 R.
+
+## Trailing stop achter swings (`exit_policy="structural"`, 2020–2024)
+
+Beleid met de standaardwaarden uit de opzet, niets bijgesteld:
+
+- break-even (instap + 0,1% voor kosten) na een candle-slot op +1,5R;
+- helft eruit op +2R;
+- daarna volgt de stop de laatste bevestigde swing (2 candles links en rechts) met een
+  buffer van 0,5 × ATR(14);
+- "climax": staat het slot meer dan 3 × ATR voorbij de EMA 20, dan gaat de stop naar de
+  EMA 20 of naar slot ± 1,5 × ATR, de krapste van de twee;
+- de stop verschuift alleen op gesloten candles en alleen in het voordeel van de trade.
+
+Afwijking van de tekst: de climax-regel geldt alleen als de prijs ver vóór de trade uit
+loopt. Letterlijk (met de absolute afstand) zou hij ook aanslaan als de prijs ver de
+verkeerde kant op staat, en dan komt de stop aan de verkeerde kant van de prijs.
+
+| Variant (hele candle) | 15m | 1h | 4h |
+|---|---|---|---|
+| stop achter de band | −0,47 | −0,31 | −0,16 |
+| stop 2% | −0,06 | −0,01 | −0,02 |
+| stop 2% + extra zones + gebroken-zone-regel | −0,05 | −0,01 | +0,02 |
+
+Rond nul, iets onder de stop in twee stappen op 1h, maar minder afhankelijk van
+uitschieters (grootste winnaar 16R tegen 41R).
+
+## Controle op look-ahead
+
+- Beslissingen vallen alleen op gesloten candles; orders worden op 5m-candles afgehandeld
+  met de voor de bot ongunstigste volgorde (stop vóór doel).
+- `tests/test_bandretest.py` draait zes varianten op volledige en op afgekapte data: alle
+  trades van vóór de afkapdatum moeten exact gelijk zijn.
+- `scripts/check_no_lookahead.py` doet hetzelfde op echte data. Uitkomst voor ETH en BTC,
+  drie timeframes, drie versies (18 runs, afgekapt op 2024-07-01): alles gelijk.
+
+Het resterende risico is geen look-ahead maar het aantal pogingen: er zijn ruim 70
+varianten op dezelfde jaren getest. Een kleine plus telt pas als hij standhoudt op
+2025–2026, die nog niet zijn aangeraakt.
+
 ## Opnieuw draaien
 
 ```bash

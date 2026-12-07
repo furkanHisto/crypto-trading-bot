@@ -31,7 +31,14 @@ import numpy as np
 import pandas as pd
 
 from src.bandretest.data import load_funding, load_klines, tf_to_ns
-from src.bandretest.levels import PivotSet, ZoneSet, find_pivots, weekly_zones
+from src.bandretest.levels import (
+    PivotSet,
+    ZoneSet,
+    concat_zones,
+    find_pivots,
+    weekly_touch_zones,
+    weekly_zones,
+)
 from src.indicators.mwhalekiller import compute_mwhalekiller
 
 ENTRY_TFS = ("15m", "1h", "4h")
@@ -90,6 +97,21 @@ class Params:
     # Both halves share the initial stop and move to the entry at ``be_trigger_r``.
     two_step: bool = False
     two_step_tp: bool = True  # False: the first half has no target either, only the trail
+    # "band": the exits above. "structural": break-even after a close at ``st_be_r`` R
+    # (entry plus a fee buffer), half out at ``st_partial_r`` R, then the stop trails behind
+    # the last confirmed swing low/high of the entry timeframe minus/plus an ATR buffer, and
+    # tightens when price runs far from its EMA ("climax"). Stops only move on closed
+    # candles and only in the trade's favour. Obstacle targets are not used.
+    exit_policy: str = "band"
+    st_be_r: float = 1.5
+    st_be_fee_buffer_pct: float = 0.001
+    st_partial_r: float = 2.0
+    st_atr_period: int = 14
+    st_atr_buffer_mult: float = 0.5
+    st_swing_bars: int = 2  # bars on each side; a swing exists once this many have closed
+    st_ema_period: int = 20
+    st_climax_atr_dist: float = 3.0
+    st_climax_trail_atr: float = 1.5
     be_trigger_r: float = 1.0
     trail_band: bool = True
     htf_inside_filter: bool = True
@@ -102,6 +124,13 @@ class Params:
     zone_half_width_pct: float = 0.005
     zone_cluster_pct: float = 0.02  # weekly tops/bottoms this close together form one zone
     zone_min_touches: int = 2
+    # Extra weekly zones: two weekly lows (or highs) within ``zone_touch_tol_pct`` of each
+    # other, 4 to 52 weeks apart; the zone expires 26 weeks after its last touch.
+    zone_touch: bool = False
+    zone_touch_tol_pct: float = 0.0025
+    zone_touch_min_gap: int = 4
+    zone_touch_max_pair_age: int = 52
+    zone_touch_life: int = 26
     confirm_max_bars: int = 3  # close mode: bars allowed between touch and confirming close
     # Local top/bottom detection (bars on each side)
     pivot_4h: int = 10
@@ -228,8 +257,10 @@ def symbol_from_5m(symbol: str, df5: pd.DataFrame, funding: pd.DataFrame | None 
 
 
 def _levels(sd: SymbolData, p: Params) -> tuple[PivotSet, PivotSet, ZoneSet]:
+    touch = (p.zone_touch_tol_pct, p.zone_touch_min_gap, p.zone_touch_max_pair_age,
+             p.zone_touch_life) if p.zone_touch else None
     key = (p.pivot_4h, p.pivot_1d, p.pivot_1w, p.zone_half_width_pct,
-           p.zone_cluster_pct, p.zone_min_touches)
+           p.zone_cluster_pct, p.zone_min_touches, touch)
     if key not in sd._levels:
         h4, d1, w1 = sd.tfs["4h"], sd.tfs["1d"], sd.tfs["1w"]
         piv4 = find_pivots(h4.h, h4.l, h4.c, h4.close_ns, p.pivot_4h, p.pivot_4h)
@@ -240,6 +271,11 @@ def _levels(sd: SymbolData, p: Params) -> tuple[PivotSet, PivotSet, ZoneSet]:
         zones = weekly_zones(
             pivw, p.zone_half_width_pct, p.zone_cluster_pct, p.zone_min_touches
         )
+        if p.zone_touch:
+            zones = concat_zones(zones, weekly_touch_zones(
+                w1.h, w1.l, w1.close_ns, p.zone_touch_tol_pct, p.zone_touch_min_gap,
+                p.zone_touch_max_pair_age, p.zone_touch_life, p.zone_half_width_pct,
+            ))
         sd._levels[key] = (piv4, piv1, zones)
     return sd._levels[key]
 
@@ -282,6 +318,26 @@ def run_stream(
         h: _last_closed_idx(sd.tfs[h], e.open_ns).tolist()
         for h in set(TARGET_TFS[tf]) | {FILTER_TF[tf], CONFLUENCE_TF[tf]}
     }
+
+    if p.exit_policy == "structural":
+        tr = np.maximum(e.h - e.l, np.maximum(np.abs(e.h - np.roll(e.c, 1)),
+                                              np.abs(e.l - np.roll(e.c, 1))))
+        tr[0] = e.h[0] - e.l[0]
+        st_atr = pd.Series(tr).ewm(alpha=1.0 / p.st_atr_period, adjust=False).mean().tolist()
+        st_ema = pd.Series(e.c).ewm(span=p.st_ema_period, adjust=False).mean().tolist()
+        # Last swing low/high whose confirmation candle has closed, per entry candle.
+        w = p.st_swing_bars
+        st_swing_lo = [math.nan] * n
+        st_swing_hi = [math.nan] * n
+        last_lo = last_hi = math.nan
+        for k in range(n):
+            i = k - w  # candidate swing, confirmed by candle k
+            if i >= w:
+                if el[i] < min(el[i - w : i]) and el[i] <= min(el[i + 1 : k + 1]):
+                    last_lo = el[i]
+                if eh[i] > max(eh[i - w : i]) and eh[i] >= max(eh[i + 1 : k + 1]):
+                    last_hi = eh[i]
+            st_swing_lo[k], st_swing_hi[k] = last_lo, last_hi
 
     trades: list[dict] = []
     stats = {"breakouts": [], "retests": 0, "skip_busy": 0, "skip_filter_htf": 0, "skip_zone": 0, "skip_zone_flip": 0,
@@ -405,6 +461,8 @@ def run_stream(
     def simulate(j: int, q0: int, d: int, fill: float, sl: float, dist: float,
                  target: float | None, intrabar: bool) -> dict:
         """Walk 5m candles from fill candle ``q0`` (inside entry candle ``j``) until flat."""
+        if p.exit_policy == "structural":
+            return simulate_structural(j, q0, d, fill, sl, dist, intrabar)
         if p.two_step:
             return simulate_two_step(j, q0, d, fill, sl, dist, target, intrabar)
         stop, stop_kind = sl, "SL"
@@ -549,6 +607,65 @@ def run_stream(
         if fr1 + fr2 > 0:  # data ended with (part of) the position still open
             reason, exit_q = "EOD", len(xo) - 1
             parts.append((fr1 + fr2, xc[exit_q], True, x_open_ns[exit_q] + x_ns))
+        return settle(q0, d, fill, dist, intrabar, parts, reason, exit_q, stops)
+
+    def simulate_structural(j: int, q0: int, d: int, fill: float, sl: float, dist: float,
+                            intrabar: bool) -> dict:
+        """Exit policy "structural": see ``Params.exit_policy``."""
+        stop, kind = sl, "SL"
+        be_done = partial = False
+        remaining = 1.0
+        partial_px = fill + d * p.st_partial_r * dist
+        parts: list[tuple[float, float, bool, int]] = []
+        stops = [(x_open_ns[q0], sl, sl)]
+        reason, exit_q = "EOD", len(xo) - 1
+        done = False
+        k = j
+        while k < n and not done:
+            start = q0 if k == j else s5[k]
+            for q in range(start, e5[k]):
+                first = intrabar and k == j and q == q0
+                t_q = x_open_ns[q] + x_ns
+                if xl[q] <= stop if d == 1 else xh[q] >= stop:
+                    if first or q == q0:
+                        px = stop
+                    else:
+                        px = min(xo[q], stop) if d == 1 else max(xo[q], stop)
+                    parts.append((remaining, px, True, t_q))
+                    reason, exit_q, done = kind, q, True
+                    break
+                if first:
+                    continue
+                if not partial and (xh[q] >= partial_px if d == 1 else xl[q] <= partial_px):
+                    parts.append((0.5, partial_px, False, t_q))
+                    remaining, partial = 0.5, True
+            if done:
+                break
+            # Stop moves are decided on the closed entry-timeframe candle only.
+            c, atr = ec[k], st_atr[k]
+            new, new_kind = stop, kind
+            if not be_done and (c - fill) * d >= p.st_be_r * dist:
+                be_done = True
+                cand = fill * (1.0 + d * p.st_be_fee_buffer_pct)
+                if (cand - new) * d > 0:
+                    new, new_kind = cand, "BE"
+            if partial:
+                swing = st_swing_lo[k] if d == 1 else st_swing_hi[k]
+                if not math.isnan(swing):
+                    cand = swing - d * p.st_atr_buffer_mult * atr
+                    if (cand - new) * d > 0:
+                        new, new_kind = cand, "TRAIL"
+                if (c - st_ema[k]) * d > p.st_climax_atr_dist * atr:
+                    c1, c2 = st_ema[k], c - d * p.st_climax_trail_atr * atr
+                    cand = max(c1, c2) if d == 1 else min(c1, c2)  # the tighter of the two
+                    if (cand - new) * d > 0:
+                        new, new_kind = cand, "CLIMAX"
+            if new != stop:
+                stop, kind = new, new_kind
+                stops.append((e_close_ns[k], stop, stop))
+            k += 1
+        if not done:
+            parts.append((remaining, xc[exit_q], True, x_open_ns[exit_q] + x_ns))
         return settle(q0, d, fill, dist, intrabar, parts, reason, exit_q, stops)
 
     def open_trade(j: int, q0: int, d: int, fill: float, band_far: float, j_dec: int,

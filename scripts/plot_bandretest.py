@@ -83,7 +83,8 @@ def main() -> None:
     for n, (_, t) in enumerate(sub.iterrows(), start=1):
         d = int(t["dir"])
         # Stop as it moved during the trade: first half solid, second half dashed.
-        first_exit = min(_ts(t["exits"][0][0]), last)
+        # Two-step: the first half's stop ends at its own exit. Otherwise one stop to the end.
+        first_exit = min(_ts(t["exits"][0][0]) if p.two_step else t["exit_time"], last)
         ax.step(*_step([(a, b) for a, b, _ in t["stops"]], first_exit), where="post",
                 color=STOP, linewidth=2, zorder=4)
         if p.two_step:

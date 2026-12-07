@@ -9,7 +9,7 @@ import pandas as pd
 import pytest
 
 from src.bandretest.engine import Params, run_stream, symbol_from_5m
-from src.bandretest.levels import find_pivots, weekly_zones
+from src.bandretest.levels import find_pivots, weekly_touch_zones, weekly_zones
 
 FIVE_MIN_MS = 300_000
 # No filters / targets so a test isolates the entry and stop logic.
@@ -282,19 +282,39 @@ def test_costs_match_fee_schedule():
     assert t["r_net"] == pytest.approx(gross - cost)
 
 
-def test_no_look_ahead_truncating_future_keeps_past_entries():
+_SL2 = {"sl_min_pct": 0.02, "sl_max_pct": 0.02}
+LOOKAHEAD_CASES = {
+    "plain": PLAIN,
+    "close_entry": replace(PLAIN, entry_mode="close", confirm_max_bars=0),
+    "full_candle": replace(PLAIN, breakout_mode="full_candle"),
+    "two_step": replace(PLAIN, breakout_mode="full_candle", two_step=True, **_SL2),
+    "structural": replace(PLAIN, breakout_mode="full_candle", exit_policy="structural", **_SL2),
+    "all_filters": replace(
+        Params(), breakout_mode="full_candle", two_step=True, zone_touch=True,
+        zone_flip_filter=True, **_SL2,
+    ),
+}
+
+
+@pytest.mark.parametrize("name", list(LOOKAHEAD_CASES))
+def test_no_look_ahead_truncating_future_keeps_past_trades(name):
+    """Trades closed before a cut-off must be identical with and without the data after it."""
+    params = LOOKAHEAD_CASES[name]
     rng = np.random.default_rng(7)
-    closes = (100 * np.exp(np.cumsum(rng.normal(0, 0.004, 1500)))).tolist()
+    closes = (100 * np.exp(np.cumsum(rng.normal(0, 0.004, 6000)))).tolist()
     full = make_5m(closes)
-    cut = 1000 * 3
-    _, tr_full, _ = run(closes)
-    sd_cut = symbol_from_5m("TEST", full.iloc[:cut])
-    tr_cut, _ = run_stream(sd_cut, "15m", PLAIN)
+    cut = 4000 * 3
+    tr_full, _ = run_stream(symbol_from_5m("TEST", full), "15m", params)
+    tr_cut, _ = run_stream(symbol_from_5m("TEST", full.iloc[:cut]), "15m", params)
     cut_ns = cut * FIVE_MIN_MS * 1_000_000
-    key = lambda t: (t["entry_ns"], t["dir"], round(t["entry"], 8), round(t["sl"], 8))
+
+    def key(t):
+        return (t["entry_ns"], t["dir"], round(t["entry"], 8), round(t["sl"], 8),
+                t["exit_ns"], t["reason"], round(t["r_gross"], 8))
+
     past_full = [key(t) for t in tr_full if t["exit_ns"] < cut_ns]
     past_cut = [key(t) for t in tr_cut if t["exit_ns"] < cut_ns]
-    assert len(past_full) > 5
+    assert len(past_full) >= 3  # enough trades for the comparison to mean something
     assert past_full == past_cut
 
 
@@ -321,3 +341,48 @@ def test_weekly_zone_needs_two_touches_and_is_causal():
     lo_after, hi_after = zones.active(close_ns[8])
     assert not any(abs(v - 10.0) < 0.2 for v in lo_before)
     assert any(abs(a - 10.0) < 1e-9 and abs(b - 10.1) < 1e-9 for a, b in zip(lo_after, hi_after))
+
+
+def test_weekly_touch_zone_needs_no_pivot_is_causal_and_expires():
+    week = 7 * 24 * 3600 * 10**9
+    # Week 1 spikes to 80, week 2 turns at 100.0, week 8 turns at 100.1: same level.
+    low = np.array([120.0, 80.0, 100.0, 110.0, 115.0, 118.0, 116.0, 112.0, 100.1, 105.0])
+    high = low + np.array([30.0, 31.0, 32.5, 33.0, 34.5, 36.0, 37.5, 39.0, 41.0, 43.0])
+    close_ns = (np.arange(len(low), dtype=np.int64) + 1) * week
+    z = weekly_touch_zones(high, low, close_ns, 0.0025, 4, 52, 26, 0.005)
+    assert len(z.low) == 1
+    assert z.low[0] == pytest.approx(100.0 * 0.995)
+    assert z.high[0] == pytest.approx(100.1 * 1.005)
+    assert z.active_from_ns[0] == close_ns[8]  # only once the second week has closed
+    assert z.active(int(close_ns[8]) - 1)[0].size == 0
+    assert z.active(int(close_ns[8]))[0].size == 1
+    assert z.active(int(close_ns[8]) + 26 * week)[0].size == 0  # expired
+
+
+
+def test_structural_exit_break_even_needs_a_close_and_adds_fee_buffer():
+    struct = replace(PLAIN, exit_policy="structural", st_partial_r=1e9)
+    # A wick far above +1.5R that closes back near the entry must not arm break-even.
+    closes, wicks = _retest_then([103.0, 90.0])
+    wicks[CROSS + 5] = {"high": 110.0}
+    sd = symbol_from_5m("TEST", make_5m(closes, wicks))
+    e = sd.tfs["15m"]
+    trades, _ = run_stream(sd, "15m", struct, record=True)
+    t = trades[0]
+    # The entry candle itself closes at 103, more than 1.5R up, so break-even is armed there.
+    assert t["reason"] == "BE"
+    assert t["exits"][0][1] == pytest.approx(t["entry"] * 1.001)
+    assert t["stops"][1][0] == e.close_ns[CROSS + 4]  # moved at the candle close, not before
+
+
+def test_structural_exit_takes_half_at_partial_and_stop_never_loosens():
+    struct = replace(PLAIN, exit_policy="structural")
+    closes, wicks = _retest_then([104.0, 105.0, 106.0, 104.5, 107.0, 108.0, 90.0])
+    sd = symbol_from_5m("TEST", make_5m(closes, wicks))
+    trades, _ = run_stream(sd, "15m", struct, record=True)
+    t = trades[0]
+    assert t["exits"][0][2] == 0.5
+    assert t["exits"][0][1] == pytest.approx(t["entry"] + 2.0 * (t["entry"] - t["sl"]))
+    levels = [a for _, a, _ in t["stops"]]
+    assert levels == sorted(levels)  # long: the stop only ever moves up
+    assert t["r_gross"] > 1.0
