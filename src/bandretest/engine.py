@@ -81,11 +81,22 @@ class Params:
     # Close half the position at this many R and move the stop to the entry; the other
     # half runs on to the target or the trailing stop (0 = off). Use with tp_mode "full".
     partial_r: float = 0.0
+    # Stop in two steps. Half the position ("first half") leaves at the target or at the
+    # tight trailing stop behind the entry-timeframe band. The other half ("runner") has no
+    # target and gets a wider trailing stop: behind the band of the higher timeframe (4h for
+    # 15m/1h, 1d for 4h), or the entry-timeframe band where that is the looser of the two.
+    # Both halves share the initial stop and move to the entry at ``be_trigger_r``.
+    two_step: bool = False
+    two_step_tp: bool = True  # False: the first half has no target either, only the trail
     be_trigger_r: float = 1.0
     trail_band: bool = True
     htf_inside_filter: bool = True
     zone_filter: bool = True
     zone_near_pct: float = 0.02
+    # Broken support acts as resistance (and the reverse): no long inside a weekly zone or up
+    # to ``zone_near_pct`` around it while the last closed 4h candle is still below that zone;
+    # no short while the last closed 4h candle is still above it.
+    zone_flip_filter: bool = False
     zone_half_width_pct: float = 0.005
     zone_cluster_pct: float = 0.02  # weekly tops/bottoms this close together form one zone
     zone_min_touches: int = 2
@@ -241,6 +252,7 @@ def run_stream(
     tf: str,
     p: Params,
     manual_zones: ZoneSet | None = None,
+    record: bool = False,
 ) -> tuple[list[dict], dict]:
     """Run the strategy on one symbol and one entry timeframe.
 
@@ -256,6 +268,7 @@ def run_stream(
     eo = e.o.tolist()
     eup, elo = e.upper.tolist(), e.lower.tolist()
     e_open_ns = e.open_ns.tolist()
+    e_close_ns = e.close_ns.tolist()
     xo, xh, xl, xc = x.o.tolist(), x.h.tolist(), x.l.tolist(), x.c.tolist()
     x_open_ns = x.open_ns.tolist()
     x_ns = tf_to_ns(EXEC_TF)
@@ -269,7 +282,7 @@ def run_stream(
     }
 
     trades: list[dict] = []
-    stats = {"breakouts": [], "retests": 0, "skip_busy": 0, "skip_filter_htf": 0, "skip_zone": 0,
+    stats = {"breakouts": [], "retests": 0, "skip_busy": 0, "skip_filter_htf": 0, "skip_zone": 0, "skip_zone_flip": 0,
              "skip_rr": 0, "skip_sl": 0, "skip_nodata": 0}
 
     def decide(j_dec: int, d: int, fill: float, band_far: float):
@@ -301,6 +314,18 @@ def run_stream(
             rel = ((zlo + zhi) * 0.5 - fill) / fill * d  # >0: zone ahead of the trade
             if ((rel >= 0.0) & (rel <= p.zone_near_pct)).any():
                 stats["skip_zone"] += 1
+                return None
+
+        if p.zone_flip_filter and zlo.size:
+            if tf == "4h":
+                ref = ec[j_dec - 1]
+            else:
+                hi4 = htf_idx["4h"][j_dec]
+                ref = float(sd.tfs["4h"].c[hi4]) if hi4 >= 0 else math.nan
+            near = (zlo * (1.0 - p.zone_near_pct) <= fill) & (fill <= zhi * (1.0 + p.zone_near_pct))
+            wrong_side = (ref < zlo) if d == 1 else (ref > zhi)
+            if (near & wrong_side).any():
+                stats["skip_zone_flip"] += 1
                 return None
 
         # Nearest obstacle in the trade direction.
@@ -346,89 +371,22 @@ def run_stream(
         )
         return sl, dist, target, kind, confluence
 
-    def simulate(j: int, q0: int, d: int, fill: float, sl: float, dist: float,
-                 target: float | None, intrabar: bool) -> dict:
-        """Walk 5m candles from fill candle ``q0`` (inside entry candle ``j``) until flat."""
-        stop, stop_kind = sl, "SL"
-        be_done = False
-        remaining = 1.0
-        parts: list[tuple[float, float, bool]] = []  # (fraction, raw price, is_taker)
-        half_ns = None
-        partial_px = fill + d * p.partial_r * dist if p.partial_r > 0 else None
-        reason, exit_q = "EOD", len(xo) - 1
-        done = False
-        k = j
-        while k < n and not done:
-            start = q0 if k == j else s5[k]
-            for q in range(start, e5[k]):
-                first = intrabar and k == j and q == q0
-                hit_sl = xl[q] <= stop if d == 1 else xh[q] >= stop
-                if hit_sl:
-                    if first or q == q0:
-                        px = stop
-                    else:
-                        px = min(xo[q], stop) if d == 1 else max(xo[q], stop)
-                    parts.append((remaining, px, True))
-                    reason, exit_q, done = stop_kind, q, True
-                    break
-                if first:
-                    continue
-                if partial_px is not None and (
-                    xh[q] >= partial_px if d == 1 else xl[q] <= partial_px
-                ):
-                    parts.append((0.5, partial_px, False))
-                    remaining, partial_px = 0.5, None
-                    half_ns = x_open_ns[q] + x_ns
-                    be_done = True
-                    if (fill - stop) * d > 0:
-                        stop, stop_kind = fill, "BE"
-                if target is not None and (xh[q] >= target if d == 1 else xl[q] <= target):
-                    if p.tp_mode == "full":
-                        parts.append((remaining, target, False))
-                        reason, exit_q, done = "TP", q, True
-                        break
-                    parts.append((0.5, target, False))
-                    remaining, target = 0.5, None
-                    half_ns = x_open_ns[q] + x_ns
-                    if (fill - stop) * d > 0:
-                        stop, stop_kind = fill, "BE"
-                    be_done = True
-                if not be_done and (
-                    xh[q] >= fill + p.be_trigger_r * dist
-                    if d == 1
-                    else xl[q] <= fill - p.be_trigger_r * dist
-                ):
-                    be_done = True
-                    if (fill - stop) * d > 0:
-                        stop, stop_kind = fill, "BE"
-            if done:
-                break
-            if be_done and p.trail_band:
-                far = elo[k] if d == 1 else eup[k]
-                new = far * (1.0 - d * p.sl_buffer_pct)
-                if (new - stop) * d > 0:
-                    stop, stop_kind = new, "TRAIL"
-            k += 1
-        if not done:
-            parts.append((remaining, xc[exit_q], True))
-
+    def settle(q0: int, d: int, fill: float, dist: float, intrabar: bool,
+               parts: list[tuple[float, float, bool, int]], reason: str, exit_q: int,
+               stops: list[tuple[int, float, float]]) -> dict:
+        """Turn the partial exits ``(fraction, price, is_taker, time)`` into one result."""
         entry_ns = x_open_ns[q0]
         exit_ns = x_open_ns[exit_q] + x_ns
-        entry_taker = not intrabar
-        gross = sum(fr * d * (px - fill) for fr, px, _ in parts)
-        slip = sum(fr * px * p.slippage for fr, px, tk in parts if tk)
-        fees = sum(fr * px * (p.taker_fee if tk else p.maker_fee) for fr, px, tk in parts)
-        if entry_taker:
+        gross = sum(fr * d * (px - fill) for fr, px, _, _ in parts)
+        slip = sum(fr * px * p.slippage for fr, px, tk, _ in parts if tk)
+        fees = sum(fr * px * (p.taker_fee if tk else p.maker_fee) for fr, px, tk, _ in parts)
+        if intrabar:
+            fees += fill * p.maker_fee
+        else:
             slip += fill * p.slippage
             fees += fill * p.taker_fee
-        else:
-            fees += fill * p.maker_fee
-        if half_ns is None:
-            fsum = sd.funding_sum(entry_ns, exit_ns)
-        else:
-            fsum = sd.funding_sum(entry_ns, half_ns) + 0.5 * sd.funding_sum(half_ns, exit_ns)
-        funding = -d * fill * fsum
-        return {
+        funding = -d * fill * sum(fr * sd.funding_sum(entry_ns, t) for fr, _, _, t in parts)
+        res = {
             "exit_ns": exit_ns,
             "reason": reason,
             "exit_price": parts[-1][1],
@@ -437,6 +395,159 @@ def run_stream(
             "cost_r": (slip + fees) / dist,
             "funding_r": funding / dist,
         }
+        if record:
+            res["exits"] = [(t, px, fr) for fr, px, _, t in parts]
+            res["stops"] = stops
+        return res
+
+    def simulate(j: int, q0: int, d: int, fill: float, sl: float, dist: float,
+                 target: float | None, intrabar: bool) -> dict:
+        """Walk 5m candles from fill candle ``q0`` (inside entry candle ``j``) until flat."""
+        if p.two_step:
+            return simulate_two_step(j, q0, d, fill, sl, dist, target, intrabar)
+        stop, stop_kind = sl, "SL"
+        be_done = False
+        remaining = 1.0
+        parts: list[tuple[float, float, bool, int]] = []
+        stops = [(x_open_ns[q0], sl, sl)]
+        partial_px = fill + d * p.partial_r * dist if p.partial_r > 0 else None
+        reason, exit_q = "EOD", len(xo) - 1
+        done = False
+        k = j
+        while k < n and not done:
+            start = q0 if k == j else s5[k]
+            for q in range(start, e5[k]):
+                first = intrabar and k == j and q == q0
+                t_q = x_open_ns[q] + x_ns
+                hit_sl = xl[q] <= stop if d == 1 else xh[q] >= stop
+                if hit_sl:
+                    if first or q == q0:
+                        px = stop
+                    else:
+                        px = min(xo[q], stop) if d == 1 else max(xo[q], stop)
+                    parts.append((remaining, px, True, t_q))
+                    reason, exit_q, done = stop_kind, q, True
+                    break
+                if first:
+                    continue
+                to_be = False
+                if partial_px is not None and (
+                    xh[q] >= partial_px if d == 1 else xl[q] <= partial_px
+                ):
+                    parts.append((0.5, partial_px, False, t_q))
+                    remaining, partial_px = 0.5, None
+                    to_be = True
+                if target is not None and (xh[q] >= target if d == 1 else xl[q] <= target):
+                    if p.tp_mode == "full":
+                        parts.append((remaining, target, False, t_q))
+                        reason, exit_q, done = "TP", q, True
+                        break
+                    parts.append((0.5, target, False, t_q))
+                    remaining, target = 0.5, None
+                    to_be = True
+                if not be_done and (
+                    xh[q] >= fill + p.be_trigger_r * dist
+                    if d == 1
+                    else xl[q] <= fill - p.be_trigger_r * dist
+                ):
+                    to_be = True
+                if to_be:
+                    be_done = True
+                    if (fill - stop) * d > 0:
+                        stop, stop_kind = fill, "BE"
+                        stops.append((t_q, stop, stop))
+            if done:
+                break
+            if be_done and p.trail_band:
+                far = elo[k] if d == 1 else eup[k]
+                new = far * (1.0 - d * p.sl_buffer_pct)
+                if (new - stop) * d > 0:
+                    stop, stop_kind = new, "TRAIL"
+                    stops.append((e_close_ns[k], stop, stop))
+            k += 1
+        if not done:
+            parts.append((remaining, xc[exit_q], True, x_open_ns[exit_q] + x_ns))
+        return settle(q0, d, fill, dist, intrabar, parts, reason, exit_q, stops)
+
+    def simulate_two_step(j: int, q0: int, d: int, fill: float, sl: float, dist: float,
+                          target: float | None, intrabar: bool) -> dict:
+        """Like ``simulate``, with a first half (target / tight trail) and a runner (wide trail)."""
+        hname = FILTER_TF[tf]
+        h_far = sd.tfs[hname].lower if d == 1 else sd.tfs[hname].upper
+        h_idx = htf_idx[hname]
+        stop1 = stop2 = sl
+        kind1 = kind2 = "SL"
+        fr1 = fr2 = 0.5
+        be_done = False
+        if not p.two_step_tp:
+            target = None
+        parts: list[tuple[float, float, bool, int]] = []
+        stops = [(x_open_ns[q0], sl, sl)]
+        reason, exit_q = "EOD", len(xo) - 1
+        k = j
+        while k < n and fr1 + fr2 > 0:
+            start = q0 if k == j else s5[k]
+            for q in range(start, e5[k]):
+                first = intrabar and k == j and q == q0
+                t_q = x_open_ns[q] + x_ns
+                at_fill = first or q == q0
+                if fr1 > 0 and (xl[q] <= stop1 if d == 1 else xh[q] >= stop1):
+                    px = stop1 if at_fill else (min(xo[q], stop1) if d == 1 else max(xo[q], stop1))
+                    parts.append((fr1, px, True, t_q))
+                    fr1, reason, exit_q = 0.0, kind1, q
+                if fr2 > 0 and (xl[q] <= stop2 if d == 1 else xh[q] >= stop2):
+                    px = stop2 if at_fill else (min(xo[q], stop2) if d == 1 else max(xo[q], stop2))
+                    parts.append((fr2, px, True, t_q))
+                    fr2, reason, exit_q = 0.0, kind2, q
+                if fr1 + fr2 == 0:
+                    break
+                if first:
+                    continue
+                to_be = False
+                if fr1 > 0 and target is not None and (
+                    xh[q] >= target if d == 1 else xl[q] <= target
+                ):
+                    parts.append((fr1, target, False, t_q))
+                    fr1, reason, exit_q, target = 0.0, "TP", q, None
+                    to_be = True
+                if not be_done and (
+                    xh[q] >= fill + p.be_trigger_r * dist
+                    if d == 1
+                    else xl[q] <= fill - p.be_trigger_r * dist
+                ):
+                    to_be = True
+                if to_be:
+                    be_done = True
+                    changed = False
+                    if fr1 > 0 and (fill - stop1) * d > 0:
+                        stop1, kind1, changed = fill, "BE", True
+                    if fr2 > 0 and (fill - stop2) * d > 0:
+                        stop2, kind2, changed = fill, "BE", True
+                    if changed:
+                        stops.append((t_q, stop1, stop2))
+            if fr1 + fr2 == 0:
+                break
+            if be_done and p.trail_band:
+                far = elo[k] if d == 1 else eup[k]
+                tight = far * (1.0 - d * p.sl_buffer_pct)
+                changed = False
+                if fr1 > 0 and (tight - stop1) * d > 0:
+                    stop1, kind1, changed = tight, "TRAIL", True
+                if fr2 > 0 and k + 1 < n:
+                    wide = tight
+                    hi = h_idx[k + 1]
+                    if hi >= 0 and not math.isnan(h_far[hi]):
+                        hw = float(h_far[hi]) * (1.0 - d * p.sl_buffer_pct)
+                        wide = min(tight, hw) if d == 1 else max(tight, hw)
+                    if (wide - stop2) * d > 0:
+                        stop2, kind2, changed = wide, "TRAIL2", True
+                if changed:
+                    stops.append((e_close_ns[k], stop1, stop2))
+            k += 1
+        if fr1 + fr2 > 0:  # data ended with (part of) the position still open
+            reason, exit_q = "EOD", len(xo) - 1
+            parts.append((fr1 + fr2, xc[exit_q], True, x_open_ns[exit_q] + x_ns))
+        return settle(q0, d, fill, dist, intrabar, parts, reason, exit_q, stops)
 
     def open_trade(j: int, q0: int, d: int, fill: float, band_far: float, j_dec: int,
                    retest_no: int, intrabar: bool) -> int | None:

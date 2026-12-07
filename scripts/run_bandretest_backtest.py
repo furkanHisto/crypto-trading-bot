@@ -83,6 +83,26 @@ VARIANTS: dict[str, Params] = {
             ("half@1R", {"partial_r": 1.0}),
         )
     },
+    # Stop in two steps on top of the whole-candle breakout: half out at the target or the
+    # tight trailing stop, the other half on a wider trailing stop (higher-timeframe band).
+    **{
+        f"fc_{name}{suffix}": replace(BASE, breakout_mode="full_candle", **ex, **sl)
+        for suffix, sl in (("", {}), ("_sl2%", {"sl_min_pct": 0.02, "sl_max_pct": 0.02}))
+        for name, ex in (
+            ("half_trail", {"tp_mode": "half_trail"}),
+            ("two_step", {"two_step": True}),
+            ("two_step_no_tp", {"two_step": True, "two_step_tp": False}),
+        )
+    },
+    # Broken weekly support counts as resistance (and the reverse).
+    "fc_flip_sl2%": replace(
+        BASE, breakout_mode="full_candle", zone_flip_filter=True,
+        sl_min_pct=0.02, sl_max_pct=0.02,
+    ),
+    "fc_two_step_flip_sl2%": replace(
+        BASE, breakout_mode="full_candle", zone_flip_filter=True, two_step=True,
+        sl_min_pct=0.02, sl_max_pct=0.02,
+    ),
     # Wider stops: fixed distance from the entry (entry is at the band edge).
     "sl_fixed_1%": replace(BASE, sl_min_pct=0.01, sl_max_pct=0.01),
     "sl_fixed_2%": replace(BASE, sl_min_pct=0.02, sl_max_pct=0.02),

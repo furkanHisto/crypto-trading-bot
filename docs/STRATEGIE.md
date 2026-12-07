@@ -136,6 +136,38 @@ Een vast winstdoel doet wat het moet doen (minder trades terug naar nul, meer wi
 maar het gemiddelde verbetert niet: de winnaars worden even veel kleiner. Met stop 2% en
 doel 1R wint precies de helft van de trades (50,5% op 1h).
 
+## Stop in twee stappen (2020–2024, met de hele-candle-regel)
+
+- Beide helften delen de eerste stop en gaan bij +1R naar de instapprijs.
+- **Eerste helft:** eruit op het doel (eerste obstakel) of op de krappe trailing stop
+  achter de band van de instap-timeframe.
+- **Tweede helft:** geen doel, ruimere trailing stop achter de band van de hogere
+  timeframe (4h voor 15m/1h, 1d voor 4h).
+- `half_trail` is de oudere versie: helft eruit op het doel, de rest op de krappe stop.
+- `no_tp`: ook de eerste helft heeft geen doel, alleen de krappe trailing stop.
+
+| Variant (stop 2%) | 15m | 1h | 4h |
+|---|---|---|---|
+| alles eruit op het doel | −0,02 | −0,00 | −0,07 |
+| half_trail | −0,03 | +0,02 | −0,04 |
+| twee stappen | −0,03 | +0,05 | −0,02 |
+| twee stappen, no_tp | −0,03 | +0,06 | +0,02 |
+
+Met de stop achter de band (zonder 2%) blijft alles negatief (−0,47 / −0,27 / −0,18).
+
+Twee stappen op 1h: 2.697 trades, +0,05 R ± 0,09. Per jaar: 2020 +0,03, 2021 +0,07,
+2022 −0,00, 2023 −0,06, 2024 +0,20. Zonder de beste 1% van de trades is het −0,11 R: de
+winst hangt aan een klein aantal grote uitschieters. Dit is nog geen bewijs van winst.
+
+## Gebroken weekly zone (2020–2024)
+
+Regel: geen long in of tot 2% rond een weekly zone zolang de laatste gesloten 4h-candle
+nog onder die zone staat (gebroken steun = weerstand); geen short zolang die erboven staat.
+Met de automatisch gevonden zones verandert dit bijna niets (6 van de 8.227 trades op 15m
+vallen weg): de bot vindt weinig zones. Voor ETH ziet hij er geen rond 1.600. Met een
+handmatig level in `config/levels.yaml` (alleen live/paper) werkt de regel wel: de long
+van 3 december 23:55 op ETH 1h vervalt dan.
+
 ## Opnieuw draaien
 
 ```bash

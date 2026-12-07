@@ -189,6 +189,37 @@ def test_partial_at_one_r_locks_half_when_price_returns_to_entry():
     assert part[0]["r_gross"] == pytest.approx(0.5)
 
 
+def test_two_step_takes_half_at_target_and_runner_falls_back_to_entry():
+    closes, wicks = _retest_then([104.0, 90.0])
+    two = replace(PLAIN, trail_band=False, tp_r_cap=1.0, two_step=True)
+    sd = symbol_from_5m("TEST", make_5m(closes, wicks))
+    trades, _ = run_stream(sd, "15m", two, record=True)
+    t = trades[0]
+    assert t["reason"] == "BE"  # the runner, stopped at the entry
+    assert t["r_gross"] == pytest.approx(0.5)  # +1R on half, 0R on the other half
+    assert [fr for _, _, fr in t["exits"]] == [0.5, 0.5]
+    assert t["exits"][0][1] == pytest.approx(t["target"])
+    assert t["exits"][1][1] == pytest.approx(t["entry"])
+
+
+def test_two_step_initial_stop_closes_whole_position():
+    closes, wicks = _retest_then([90.0])
+    _, trades, _ = run(closes, wicks, replace(PLAIN, two_step=True, be_trigger_r=1e9))
+    assert trades[0]["reason"] == "SL"
+    assert trades[0]["r_gross"] == pytest.approx(-1.0)
+
+
+def test_two_step_runner_open_at_end_of_data_closes_at_last_price():
+    closes, wicks = _retest_then([104.0, 105.0])
+    two = replace(PLAIN, trail_band=False, tp_r_cap=1.0, two_step=True)
+    sd = symbol_from_5m("TEST", make_5m(closes, wicks))
+    trades, _ = run_stream(sd, "15m", two, record=True)
+    t = trades[0]
+    assert t["reason"] == "EOD"
+    assert t["exits"][1][1] == pytest.approx(105.0)
+    assert t["exit_ns"] == sd.tfs["5m"].close_ns[-1]
+
+
 def test_stop_never_further_than_one_percent():
     # A violent swing makes the band several percent wide.
     closes = [100.0] * 40 + [80.0] * 8 + [130.0] * 4 + [130.0]
