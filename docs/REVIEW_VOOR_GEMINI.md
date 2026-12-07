@@ -427,7 +427,7 @@ winstkans fade + winstkans break + beide verliezen = 100% (41% + 56% + 3%).
 
 ## 11. Papieren test van de dagstrategie (gestart 2026-12-08)
 
-`src/paper/trend_replay.py` en `scripts/run_trend_paper.py`. Geen opgeslagen toestand:
+`src/trendpaper/replay.py` en `scripts/run_trend_paper.py`. Geen opgeslagen toestand:
 elke run haalt de dagcandles opnieuw op, speelt de regels na vanaf de startdatum en
 schrijft `paper/trend_breakout/STATUS.md`, `trades.csv` en `positions.csv` opnieuw.
 Controle: met startdatum nul geeft deze code op alle 79 munten dezelfde 2.297 trades als

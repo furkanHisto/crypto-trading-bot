@@ -620,7 +620,7 @@ De dagstrategie `trend_breakout_v1` loopt op papier: er worden geen orders gepla
   Binance-archief, speelt de regels na vanaf de startdatum en schrijft de stand opnieuw.
   Er is geen opgeslagen toestand: een gemiste of dubbele run kan niets stukmaken. Open
   posities die er vóór de startdatum al "zouden zijn" tellen niet mee; de rekening begint leeg.
-- **Regels:** `src/paper/trend_replay.py`. Op alle 79 munten over 2020–2026 geeft deze code
+- **Regels:** `src/trendpaper/replay.py`. Op alle 79 munten over 2020–2026 geeft deze code
   exact dezelfde 2.297 trades als de eerder gecontroleerde backtest.
 - **Vertraging:** het archief verschijnt 8 tot 12 uur na het dagslot (00:00 UTC). De instap
   telt op de openingskoers van de dag, zoals in de backtest. Voor meehandelen met echt geld

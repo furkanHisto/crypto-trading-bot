@@ -22,7 +22,7 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from src.paper.trend_replay import (
+from src.trendpaper.replay import (
     SymbolReplay,
     TrendParams,
     build_ledger,

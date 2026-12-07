@@ -1,4 +1,4 @@
-"""Tests for the paper replay of the daily trend strategy (src/paper/trend_replay.py)."""
+"""Tests for the paper replay of the daily trend strategy (src/trendpaper/replay.py)."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from src.paper.trend_replay import DAY_MS, DAY_NS, TrendParams, build_ledger, replay_symbol
+from src.trendpaper.replay import DAY_MS, DAY_NS, TrendParams, build_ledger, replay_symbol
 
 P = TrendParams(n=10, k=3.0, ema=20)
 NO_FUNDING = pd.DataFrame({"time": pd.Series(dtype="int64"), "rate": pd.Series(dtype="float64")})
