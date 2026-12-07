@@ -121,6 +121,9 @@ class Params:
     # to ``zone_near_pct`` around it while the last closed 4h candle is still below that zone;
     # no short while the last closed 4h candle is still above it.
     zone_flip_filter: bool = False
+    # Trend filter: only long while the last closed 1d candle sits above the 1d band (its
+    # last full close was above), only short while it sits below.
+    trend_filter_1d: bool = False
     zone_half_width_pct: float = 0.005
     zone_cluster_pct: float = 0.02  # weekly tops/bottoms this close together form one zone
     zone_min_touches: int = 2
@@ -340,7 +343,7 @@ def run_stream(
             st_swing_lo[k], st_swing_hi[k] = last_lo, last_hi
 
     trades: list[dict] = []
-    stats = {"breakouts": [], "retests": 0, "skip_busy": 0, "skip_filter_htf": 0, "skip_zone": 0, "skip_zone_flip": 0,
+    stats = {"breakouts": [], "retests": 0, "skip_busy": 0, "skip_filter_htf": 0, "skip_zone": 0, "skip_zone_flip": 0, "skip_trend": 0,
              "skip_rr": 0, "skip_sl": 0, "skip_nodata": 0}
 
     def decide(j_dec: int, d: int, fill: float, band_far: float):
@@ -362,6 +365,12 @@ def run_stream(
             hi = htf_idx[FILTER_TF[tf]][j_dec]
             if hi >= 0 and h.lower[hi] <= fill <= h.upper[hi]:
                 stats["skip_filter_htf"] += 1
+                return None
+
+        if p.trend_filter_1d:
+            di = htf_idx["1d"][j_dec]
+            if di < 0 or sd.tfs["1d"].side[di] != d:
+                stats["skip_trend"] += 1
                 return None
 
         zlo, zhi = wzones.active(t_ns)

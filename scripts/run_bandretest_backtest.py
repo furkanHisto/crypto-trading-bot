@@ -136,6 +136,11 @@ VARIANTS: dict[str, Params] = {
         BASE, breakout_mode="full_candle", exit_policy="structural", min_rr=0.0,
         sl_min_pct=0.02, sl_max_pct=0.02, zone_touch=True, zone_flip_filter=True,
     ),
+    # Trend filter on the daily band, on the version checked out-of-sample.
+    "fc_two_step_touch_flip_trend_sl2%": replace(
+        BASE, breakout_mode="full_candle", sl_min_pct=0.02, sl_max_pct=0.02, two_step=True,
+        zone_touch=True, zone_flip_filter=True, trend_filter_1d=True,
+    ),
     # Wider stops: fixed distance from the entry (entry is at the band edge).
     "sl_fixed_1%": replace(BASE, sl_min_pct=0.01, sl_max_pct=0.01),
     "sl_fixed_2%": replace(BASE, sl_min_pct=0.02, sl_max_pct=0.02),

@@ -281,6 +281,28 @@ aangetoond voordeel. De terugval (55 R op 1h) is drie keer zo groot als de total
 python scripts/run_bandretest_backtest.py --period oos --variants "fc_two_step_touch_flip_sl2%"
 ```
 
+## Trendfilter op de 1d-band, en waarom hij niet telt
+
+Regel (`trend_filter_1d`): alleen long als de laatste gesloten 1d-candle boven de 1d-band
+staat, alleen short als hij eronder staat. Bovenop de versie van de eenmalige controle.
+
+| Data | 15m | 1h | 4h |
+|---|---|---|---|
+| 6 munten, 2020–2024, zonder filter | −0,02 | +0,06 | +0,01 |
+| 6 munten, 2020–2024, met filter | +0,01 | +0,16 (± 0,14) | +0,05 |
+| 6 munten, 2025–2026, met filter (tweede blik op deze jaren) | +0,04 | +0,04 (± 0,18) | +0,31 (± 0,53) |
+| 8 andere munten, 2020–2026, zonder filter | −0,07 | −0,02 | +0,06 |
+| 8 andere munten, 2020–2026, met filter | −0,05 | +0,01 (± 0,08) | +0,19 (± 0,26) |
+
+De 8 andere munten (ADA, DOGE, LINK, LTC, AVAX, DOT, BCH, TRX) waren nooit eerder
+gebruikt. Op de zes oorspronkelijke munten leek de filter een doorbraak (1h +0,16 R, alle
+vijf jaren nul of hoger). Op verse data blijft daar niets van over (1h +0,01 R en
++0,04 R). De winst op de zes munten zat bovendien alleen in de longs (+0,27 R tegen
+0,00 R voor shorts) in jaren waarin crypto vooral steeg.
+
+Les: een verbetering op de jaren en munten waarop is gezocht zegt weinig. Nieuwe regels
+tellen pas als ze ook op andere munten en latere jaren standhouden.
+
 ## Opnieuw draaien
 
 ```bash
