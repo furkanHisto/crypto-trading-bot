@@ -65,6 +65,24 @@ VARIANTS: dict[str, Params] = {
     "touch_void_sl2%": replace(BASE, inside_close_voids=True, sl_min_pct=0.02, sl_max_pct=0.02),
     "close_in_band": replace(BASE, entry_mode="close_in"),
     "close_in_band_sl2%": replace(BASE, entry_mode="close_in", sl_min_pct=0.02, sl_max_pct=0.02),
+    # Breakout only once a whole candle lies beyond the band (not the candle that crosses it).
+    "full_candle": replace(BASE, breakout_mode="full_candle"),
+    "full_candle_sl2%": replace(
+        BASE, breakout_mode="full_candle", sl_min_pct=0.02, sl_max_pct=0.02
+    ),
+    "full_body": replace(BASE, breakout_mode="full_body"),
+    "full_body_sl2%": replace(BASE, breakout_mode="full_body", sl_min_pct=0.02, sl_max_pct=0.02),
+    # Take-profit choices on top of the whole-candle breakout.
+    **{
+        f"fc_{name}{suffix}": replace(BASE, breakout_mode="full_candle", **tp, **sl)
+        for suffix, sl in (("", {}), ("_sl2%", {"sl_min_pct": 0.02, "sl_max_pct": 0.02}))
+        for name, tp in (
+            ("tp1R", {"tp_r_cap": 1.0}),
+            ("tp1.5R", {"tp_r_cap": 1.5}),
+            ("tp2R", {"tp_r_cap": 2.0}),
+            ("half@1R", {"partial_r": 1.0}),
+        )
+    },
     # Wider stops: fixed distance from the entry (entry is at the band edge).
     "sl_fixed_1%": replace(BASE, sl_min_pct=0.01, sl_max_pct=0.01),
     "sl_fixed_2%": replace(BASE, sl_min_pct=0.02, sl_max_pct=0.02),

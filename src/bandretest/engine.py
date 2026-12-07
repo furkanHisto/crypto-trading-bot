@@ -37,6 +37,7 @@ from src.indicators.mwhalekiller import compute_mwhalekiller
 ENTRY_TFS = ("15m", "1h", "4h")
 EXEC_TF = "5m"
 TARGET_TFS = {"15m": ("1h", "4h", "1d"), "1h": ("4h", "1d"), "4h": ("1d",)}
+_UNCONFIRMED = 3  # side marker: closed on the other side, no whole candle there yet
 _INSIDE = 2  # side marker: last close was inside the band (inside_close_voids)
 FILTER_TF = {"15m": "4h", "1h": "4h", "4h": "1d"}
 CONFLUENCE_TF = {"15m": "1h", "1h": "4h", "4h": "1d"}
@@ -59,6 +60,13 @@ class Params:
     # True: price must first leave the band (one candle that does not touch it) after the
     # breakout before a touch counts as the first retest.
     first_retest_needs_gap: bool = False
+    # What counts as a breakout:
+    # "close": a candle closes on the other side of the band (it may cross it in one go).
+    # "full_candle": a candle lies entirely beyond the band, wicks included. A candle that
+    #          crosses the band is not a breakout; the first whole candle after it is.
+    # "full_body": same, but only the body (open and close) must lie beyond the band.
+    # In the two "full" modes a close on the wrong side of the band ends the setup.
+    breakout_mode: str = "close"
     # Chop guard: a breakout only counts if price had been on the other side of the band
     # for at least this many candles since the previous breakout (0 = off).
     min_bars_prev_side: int = 0
@@ -67,6 +75,12 @@ class Params:
     inside_close_voids: bool = False
     min_rr: float = 1.0  # skip when target is closer than this many R (0 = off)
     tp_mode: str = "full"  # "full" | "half_trail"
+    # Fixed take-profit: the target is never further than this many R from the entry
+    # (0 = off, the nearest obstacle is the only target).
+    tp_r_cap: float = 0.0
+    # Close half the position at this many R and move the stop to the entry; the other
+    # half runs on to the target or the trailing stop (0 = off). Use with tp_mode "full".
+    partial_r: float = 0.0
     be_trigger_r: float = 1.0
     trail_band: bool = True
     htf_inside_filter: bool = True
@@ -239,6 +253,7 @@ def run_stream(
 
     # Python lists are much faster than NumPy scalars inside the bar loops.
     eh, el, ec = e.h.tolist(), e.l.tolist(), e.c.tolist()
+    eo = e.o.tolist()
     eup, elo = e.upper.tolist(), e.lower.tolist()
     e_open_ns = e.open_ns.tolist()
     xo, xh, xl, xc = x.o.tolist(), x.h.tolist(), x.l.tolist(), x.c.tolist()
@@ -254,7 +269,7 @@ def run_stream(
     }
 
     trades: list[dict] = []
-    stats = {"retests": 0, "skip_busy": 0, "skip_filter_htf": 0, "skip_zone": 0,
+    stats = {"breakouts": [], "retests": 0, "skip_busy": 0, "skip_filter_htf": 0, "skip_zone": 0,
              "skip_rr": 0, "skip_sl": 0, "skip_nodata": 0}
 
     def decide(j_dec: int, d: int, fill: float, band_far: float):
@@ -317,6 +332,9 @@ def run_stream(
             stats["skip_rr"] += 1
             return None
 
+        if p.tp_r_cap > 0 and (target is None or best > p.tp_r_cap * dist):
+            target, kind = fill + d * p.tp_r_cap * dist, "fixed_r"
+
         ch = sd.tfs[CONFLUENCE_TF[tf]]
         ci = htf_idx[CONFLUENCE_TF[tf]][j_dec]
         confluence = bool(
@@ -336,6 +354,7 @@ def run_stream(
         remaining = 1.0
         parts: list[tuple[float, float, bool]] = []  # (fraction, raw price, is_taker)
         half_ns = None
+        partial_px = fill + d * p.partial_r * dist if p.partial_r > 0 else None
         reason, exit_q = "EOD", len(xo) - 1
         done = False
         k = j
@@ -354,6 +373,15 @@ def run_stream(
                     break
                 if first:
                     continue
+                if partial_px is not None and (
+                    xh[q] >= partial_px if d == 1 else xl[q] <= partial_px
+                ):
+                    parts.append((0.5, partial_px, False))
+                    remaining, partial_px = 0.5, None
+                    half_ns = x_open_ns[q] + x_ns
+                    be_done = True
+                    if (fill - stop) * d > 0:
+                        stop, stop_kind = fill, "BE"
                 if target is not None and (xh[q] >= target if d == 1 else xl[q] <= target):
                     if p.tp_mode == "full":
                         parts.append((remaining, target, False))
@@ -532,13 +560,26 @@ def run_stream(
             # Setup ends; the next close outside the band (either side) is a new breakout.
             setup_dir, pending, side_prev = 0, False, _INSIDE
 
-        if s != 0 and s != side_prev:
+        if p.breakout_mode == "close":
+            b = s
+        else:
+            # A close on the wrong side ends the setup, but is not yet a breakout that way.
+            if s != 0 and s == -side_prev:
+                setup_dir, pending, side_prev = 0, False, _UNCONFIRMED
+            if p.breakout_mode == "full_candle":
+                top, bottom = eh[j], el[j]
+            else:
+                top, bottom = max(eo[j], cj), min(eo[j], cj)
+            b = 1 if bottom > upj else (-1 if top < loj else 0)
+
+        if b != 0 and b != side_prev:
             if side_prev != 0 and (j - side_since) >= p.min_bars_prev_side:
-                setup_dir, setup_last, retests, pending = s, j, 0, False
+                setup_dir, setup_last, retests, pending = b, j, 0, False
                 armed = not p.first_retest_needs_gap
+                stats["breakouts"].append((j, b))
             else:
                 setup_dir, pending = 0, False
-            side_prev, side_since = s, j
+            side_prev, side_since = b, j
 
     return trades, stats
 

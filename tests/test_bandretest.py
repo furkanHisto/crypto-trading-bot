@@ -123,6 +123,72 @@ def test_close_in_band_ignores_wick_and_enters_after_close_inside():
     assert trades[0]["entry_ns"] == sd.tfs["15m"].open_ns[j + 1]
 
 
+FULL_CANDLE = replace(PLAIN, breakout_mode="full_candle")
+FULL_BODY = replace(PLAIN, breakout_mode="full_body")
+CROSS = 46  # candle of base_path() that crosses the band from below and closes above it
+
+
+def test_full_candle_breakout_ignores_crossing_candle_and_touching_candle():
+    closes = base_path() + [103.0]
+    wicks = {CROSS + 1: {"low": 99.0}, CROSS + 4: {"low": 99.0}}
+    sd, close_trades, close_stats = run(closes, wicks)
+    e = sd.tfs["15m"]
+    assert close_stats["breakouts"] == [(CROSS, 1)]
+    assert [t["retest_no"] for t in close_trades] == [1, 2]  # trades the candle after the cross
+
+    _, trades, stats = run(closes, wicks, FULL_CANDLE)
+    assert stats["breakouts"] == [(CROSS + 2, 1)]  # first candle wholly above the band
+    assert len(trades) == 1
+    assert trades[0]["retest_no"] == 1
+    assert trades[0]["entry_ns"] >= e.open_ns[CROSS + 4]
+
+
+def test_full_body_breakout_allows_a_wick_into_the_band():
+    closes = base_path() + [103.0]
+    wicks = {CROSS + 1: {"low": 99.0}}
+    _, _, stats = run(closes, wicks, FULL_BODY)
+    assert stats["breakouts"] == [(CROSS + 1, 1)]
+
+
+def test_full_candle_close_on_wrong_side_ends_setup_until_new_whole_candle():
+    # Confirmed up, then a close below the band, then one candle crossing back up and a wick.
+    closes = base_path() + [97.0, 103.0, 103.0]
+    wicks = {len(closes) - 1: {"low": 99.0}}
+    sd, close_trades, _ = run(closes, wicks)
+    last = sd.tfs["15m"].open_ns[len(closes) - 1]
+    assert any(t["entry_ns"] >= last for t in close_trades)
+
+    _, trades, stats = run(closes, wicks, FULL_CANDLE)
+    assert stats["breakouts"] == [(CROSS + 1, 1)]
+    assert not any(t["entry_ns"] >= last for t in trades)
+
+
+def _retest_then(path_after: list[float]) -> tuple[list[float], dict]:
+    """Breakout, a retest wick that does not reach the stop, then ``path_after``."""
+    closes = base_path() + [103.0] + path_after
+    return closes, {CROSS + 4: {"low": 99.9}}
+
+
+def test_fixed_take_profit_closes_whole_trade_at_cap():
+    closes, wicks = _retest_then([104.0, 104.0])
+    _, trades, _ = run(closes, wicks, replace(PLAIN, tp_r_cap=1.0))
+    t = trades[0]
+    assert t["reason"] == "TP"
+    assert t["target"] == pytest.approx(t["entry"] + (t["entry"] - t["sl"]))
+    assert t["r_gross"] == pytest.approx(1.0)
+
+
+def test_partial_at_one_r_locks_half_when_price_returns_to_entry():
+    # Up to well past +1R, then all the way back down through the entry.
+    closes, wicks = _retest_then([104.0, 90.0])
+    _, plain, _ = run(closes, wicks, replace(PLAIN, trail_band=False))
+    _, part, _ = run(closes, wicks, replace(PLAIN, trail_band=False, partial_r=1.0))
+    assert plain[0]["reason"] == "BE"
+    assert plain[0]["r_gross"] == pytest.approx(0.0)
+    assert part[0]["reason"] == "BE"
+    assert part[0]["r_gross"] == pytest.approx(0.5)
+
+
 def test_stop_never_further_than_one_percent():
     # A violent swing makes the band several percent wide.
     closes = [100.0] * 40 + [80.0] * 8 + [130.0] * 4 + [130.0]

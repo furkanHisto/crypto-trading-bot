@@ -1,7 +1,7 @@
 """Draw candles, the band and the bot's band-retest trades for one symbol and period.
 
 Usage:
-    python scripts/plot_bandretest.py ETHUSDT 1h 2026-12-02 2026-12-06 out.png
+    python scripts/plot_bandretest.py ETHUSDT 1h 2026-12-02 2026-12-06 out.png [breakout_mode]
 """
 
 from __future__ import annotations
@@ -25,28 +25,21 @@ from src.bandretest.engine import Params, load_symbol, run_stream, trades_frame
 INK, MUTED, GRID = "#191919", "#666666", "#e6e6e6"
 UP, DOWN, BAND, STOP = "#00b894", "#ec4647", "#257de0", "#f47230"
 BREAK = "#7b4fd6"
-
-
-def breakout_dirs(e) -> np.ndarray:
-    """+1/-1 on candles whose close flips to the other side of the band, else 0."""
-    out = np.zeros(len(e.c), dtype=int)
-    side_prev = 0
-    for j in range(len(e.c)):
-        if np.isnan(e.upper[j]):
-            continue
-        s = 1 if e.c[j] > e.upper[j] else (-1 if e.c[j] < e.lower[j] else 0)
-        if s != 0 and s != side_prev:
-            if side_prev != 0:
-                out[j] = s
-            side_prev = s
-    return out
+RULE = {"close": "", "full_candle": " (doorbraak = hele candle)",
+        "full_body": " (doorbraak = hele body)"}
+BREAK_LABEL = {
+    "close": "Doorbraak: candle sluit aan de andere kant van de band",
+    "full_candle": "Doorbraak: hele candle (met wicks) voorbij de band",
+    "full_body": "Doorbraak: hele body van de candle voorbij de band",
+}
 
 
 def main() -> None:
     symbol, tf, start, end, out = sys.argv[1:6]
+    mode = sys.argv[6] if len(sys.argv) > 6 else "close"
     sd = load_symbol("data/binance", symbol)
     e = sd.tfs[tf]
-    trades, _ = run_stream(sd, tf, Params())
+    trades, stats = run_stream(sd, tf, Params(breakout_mode=mode))
     df = trades_frame(trades)
     t0, t1 = pd.Timestamp(start, tz="UTC").value, pd.Timestamp(end, tz="UTC").value
     m = (e.open_ns >= t0) & (e.open_ns < t1)
@@ -63,7 +56,9 @@ def main() -> None:
                width=width, color=col, linewidth=0, zorder=3)
 
     span = float(np.nanmax(e.h[idx]) - np.nanmin(e.l[idx]))
-    brk = breakout_dirs(e)
+    brk = np.zeros(len(e.c), dtype=int)
+    for j, b in stats["breakouts"]:
+        brk[j] = b
     for xi, i in zip(x, idx):
         if brk[i] != 0:
             y = e.h[i] + span * 0.025 if brk[i] == 1 else e.l[i] - span * 0.025
@@ -89,7 +84,7 @@ def main() -> None:
                     bbox={"boxstyle": "round,pad=0.2", "fc": "white", "ec": GRID}, zorder=7)
 
     ax.set_ylim(np.nanmin(e.l[idx]) - span * 0.06, np.nanmax(e.h[idx]) + span * 0.06)
-    ax.set_title(f"{symbol} {tf} (Binance-perp): trades van de bot, {start} t/m {end}. "
+    ax.set_title(f"{symbol} {tf} (Binance-perp): trades van de bot{RULE[mode]}, {start} t/m {end}. "
                  "Label = nummer en resultaat in R na kosten",
                  loc="left", fontsize=13, color=INK, pad=12)
     ax.grid(color=GRID, linewidth=0.8)
@@ -103,7 +98,7 @@ def main() -> None:
         handles=[
             Patch(color=BAND, alpha=0.28, label="Band (EMA 34 / SMA 21)"),
             Line2D([], [], marker="D", color=BREAK, linestyle="", markersize=7,
-                   label="Doorbraak: candle sluit aan de andere kant van de band"),
+                   label=BREAK_LABEL[mode]),
             Line2D([], [], marker="^", color=INK, linestyle="", markersize=9, label="Instap long"),
             Line2D([], [], marker="v", color=INK, linestyle="", markersize=9, label="Instap short"),
             Line2D([], [], marker="X", color=INK, linestyle="", markersize=8, label="Uitstap"),

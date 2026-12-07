@@ -97,6 +97,45 @@ Gemiddelde R per trade na kosten. Vóór kosten blijft elke variant rond nul (0,
 +0,04 R). Instappen op de slotkoers is een marktorder en kost daardoor meer dan de
 limietorder bij aanraking.
 
+## Doorbraak pas bij een hele candle voorbij de band (2020–2024)
+
+Regel: de candle die door de band heen breekt telt niet als doorbraak. Pas de eerste
+candle die helemaal (met wicks) voorbij de band staat is de doorbraak; daarna geldt de
+retest. Een slot aan de verkeerde kant van de band beëindigt de setup. `full_body` is
+dezelfde regel met alleen de body van de candle.
+
+| Variant | 15m | 1h | 4h |
+|---|---|---|---|
+| basis | −0,44 | −0,29 | −0,23 |
+| full_candle | −0,47 | −0,30 | −0,20 |
+| full_body | −0,46 | −0,28 | −0,19 |
+| basis, stop 2% | −0,04 | −0,02 | −0,03 |
+| full_candle, stop 2% | −0,02 | −0,00 | −0,07 |
+| full_body, stop 2% | −0,04 | −0,01 | −0,05 |
+
+De regel haalt ongeveer 40% van de trades weg. `full_candle` met stop 2% op 1h is de
+eerste versie die op nul uitkomt (3.347 trades, −0,00 R ± 0,05); per jaar: 2020 +0,01,
+2021 −0,01, 2022 −0,07, 2023 −0,04, 2024 +0,11. Dat is niet te onderscheiden van nul.
+
+## Winstdoelen (2020–2024, met de hele-candle-regel)
+
+| Variant | 15m | 1h | 4h | Trades terug naar instap (1h) | Winnende trades (1h) |
+|---|---|---|---|---|---|
+| doel = eerste obstakel | −0,47 | −0,30 | −0,20 | 31% | 15% |
+| alles eruit op 1R | −0,47 | −0,33 | −0,26 | 0% | 47% |
+| alles eruit op 1,5R | −0,47 | −0,34 | −0,26 | 14% | 33% |
+| alles eruit op 2R | −0,47 | −0,34 | −0,24 | 21% | 27% |
+| helft eruit op 1R | −0,47 | −0,32 | −0,23 | 31% | 43% |
+| stop 2%, doel = eerste obstakel | −0,02 | −0,00 | −0,07 | 11% | 39% |
+| stop 2%, alles eruit op 1R | −0,03 | −0,03 | −0,08 | 0% | 50% |
+| stop 2%, alles eruit op 1,5R | −0,03 | −0,02 | −0,07 | 8% | 42% |
+| stop 2%, alles eruit op 2R | −0,03 | −0,01 | −0,07 | 10% | 40% |
+| stop 2%, helft eruit op 1R | −0,03 | −0,01 | −0,07 | 11% | 51% |
+
+Een vast winstdoel doet wat het moet doen (minder trades terug naar nul, meer winnaars),
+maar het gemiddelde verbetert niet: de winnaars worden even veel kleiner. Met stop 2% en
+doel 1R wint precies de helft van de trades (50,5% op 1h).
+
 ## Opnieuw draaien
 
 ```bash
