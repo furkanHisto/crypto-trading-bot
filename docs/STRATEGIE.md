@@ -303,6 +303,104 @@ vijf jaren nul of hoger). Op verse data blijft daar niets van over (1h +0,01 R e
 Les: een verbetering op de jaren en munten waarop is gezocht zegt weinig. Nieuwe regels
 tellen pas als ze ook op andere munten en latere jaren standhouden.
 
+## Zijwaartse markt overslaan: gemeten, helpt niet
+
+Vraag: de bot neemt elke trade, met de hand worden trades in een zijwaartse markt
+overgeslagen. Kan dat in code, en helpt het?
+
+Getest op de trades van `fc_two_step_touch_flip_sl2%`. Voor elke trade zijn zes maten
+voor "zijwaarts" berekend op gesloten candles die bij instap bekend waren (48 candles
+terug): aantal keer dat de prijs van kant van de band wisselde, efficiëntie (netto
+beweging gedeeld door afgelegde weg), ADX 14, helling van de band, aandeel candles in de
+band en de hoogte van de range in ATR. De trades zijn per maat in drie gelijke groepen
+verdeeld. De grenzen komen van de 6 munten 2020–2024 en zijn ongewijzigd toegepast op
+de 8 andere munten. Dit is drie keer gedaan: met de maat op de instap-timeframe, op de
+timeframe erboven (4h, voor 4h-trades 1d) en op 1d.
+
+Uitkomst op 1h, maat op de instap-timeframe (gemiddelde R na kosten):
+
+| Maat | Data | Meest zijwaarts | Midden | Minst zijwaarts |
+|---|---|---|---|---|
+| ADX 14 | 6 munten | +0,16 (± 0,17) | +0,02 | 0,00 |
+| ADX 14 | 8 andere | +0,09 (± 0,14) | −0,14 | −0,01 |
+| Efficiëntie | 6 munten | +0,08 | +0,07 | +0,03 |
+| Efficiëntie | 8 andere | −0,03 | −0,03 | −0,01 |
+| Helling band | 6 munten | +0,13 | +0,10 | −0,05 |
+| Helling band | 8 andere | +0,05 | −0,05 | −0,06 |
+| Wissels | 6 munten | +0,09 (veel) | +0,02 | +0,09 (weinig) |
+| Wissels | 8 andere | +0,01 (veel) | −0,03 | −0,04 (weinig) |
+
+Geen enkele maat laat op beide sets munten zien dat trades in een zijwaartse markt
+slechter zijn. Op 1h wijzen drie maten zelfs licht de andere kant op, binnen de marge.
+Op 15m en 4h en met de maat op een hogere timeframe is er evenmin een vast patroon.
+Een zijwaarts-filter is daarom niet aan de strategie toegevoegd.
+
+Waarschijnlijke verklaring: op een grafiek is een zijwaartse periode achteraf zichtbaar,
+inclusief de candles na de instap. Op het moment van de doorbraak is juist niet bekend of
+de range voorbij is.
+
+```bash
+python scripts/research/sideways_buckets.py is.csv other.csv --variant "fc_two_step_touch_flip_sl2%"
+```
+
+## Controle van de dagstrategie `trend_breakout_v1` (Track 1A)
+
+De regels uit `SPEC.md` zijn los van de bestaande code opnieuw geschreven
+(`scripts/research/verify_trend_breakout_binance.py`) en gedraaid op Binance-data
+2020-01 t/m 2026-12-05: doorbraak boven de hoogste / onder de laagste prijs van 40 dagen
+op de dagslotkoers, alleen in de richting van de EMA 200, instap op de volgende dagopening,
+stop 3 × ATR 14, daarna een stop op het laagste / hoogste punt van 20 dagen. Kosten: 0,06%
+taker en 0,03% slippage per kant, echte funding.
+
+| Munten | Periode | Trades | Gemiddeld na kosten | Marge (95%) | Zonder beste 3 |
+|---|---|---|---|---|---|
+| 7 uit de spec | 2023-12 t/m 2026-12 (venster van de spec) | 111 | +0,55 R | ± 0,48 | +0,24 R |
+| 7 uit de spec | 2020 t/m 2023-11 (niet eerder gebruikt) | 127 | +1,36 R | ± 1,34 | +0,35 R |
+| 7 andere grote munten | 2023-12 t/m 2026-12 | 111 | +0,77 R | ± 0,87 | +0,20 R |
+| 7 andere grote munten | 2020 t/m 2023-11 | 127 | +0,24 R | ± 0,43 | −0,10 R |
+| 65 overige munten uit 2020 | 2020 t/m 2026-12 | 1.821 | +0,15 R | ± 0,10 | +0,09 R |
+| Alle 79 munten | 2020 t/m 2026-12 | 2.297 | +0,27 R | ± 0,12 | +0,20 R |
+
+De "65 overige" zijn alle munten die Binance in 2020 als future had en die niet in de
+eerste 14 zitten, inclusief acht die later van de beurs zijn gehaald (EOS, MATIC, SRM,
+HNT, TOMO, SXP, BZRX, YFII). Ze zijn niet op resultaat gekozen.
+
+- De spec meldt +0,59 R over 115 trades (OKX-data). De herbouw geeft op dezelfde munten en
+  jaren +0,55 R over 111 trades: het cijfer klopt.
+- Geen look-ahead: met de data afgekapt op 2024-07-01 zijn alle 290 eerder gesloten trades
+  identiek.
+- Buurwaarden (N 20–80, stop 2–4 × ATR) zijn allemaal positief; N = 40 is geen toevalstreffer.
+- De winst zit in weinig trades: bij 14 munten leveren 10 van de 476 trades 77% van de
+  winst, bij 79 munten levert de beste 1% (22 trades) 84%. Het zijn allemaal longs in een
+  grote stijging (BNB en BTC 2020–2021, XRP 2024, ZEC 2025).
+- Shorts leveren weinig: +0,08 R (± 0,05) over 1.368 trades op 79 munten; longs +0,54 R
+  (± 0,29).
+- Per jaar, alle 79 munten: 2020 +3,13 R, 2021 +0,30, 2022 +0,06, 2023 0,00, 2024 +0,22,
+  2025 +0,13, 2026 +0,45.
+- De 14 eerste munten zijn de grote winnaars van nu. Op de 65 niet-gekozen munten is het
+  gemiddelde vijf keer zo klein (+0,15 R tegen +0,73 R).
+
+Rekeningcurve (winst telt mee, open trades op dagkoers):
+
+| Munten en risico per trade | Per jaar | Grootste terugval | Duur terugval |
+|---|---|---|---|
+| 14 munten, 1% | +49% | 51% | mei 2021 – nov 2024 |
+| 14 munten, 0,5% | +26% | 32% | mei 2021 – nov 2024 |
+| 79 munten, 0,25% | +20% | 42% | sep 2021 – mrt 2024 |
+| 65 overige munten, 0,2% | +7% | 30% | mrt 2024 – dec 2024 |
+| Bitcoin kopen en vasthouden | +27% | 77% | nov 2021 – mrt 2024 |
+
+Conclusie: de dagstrategie heeft een aantoonbaar maar bescheiden voordeel (+0,15 R tot
++0,27 R per trade op munten die niet achteraf zijn gekozen). De +81% uit de spec komt
+van een gunstig venster en van munten die achteraf winnaars bleken; de 14,9% terugval
+uit de spec is te laag, over 2020–2026 is het 30% tot 50%. De strategie verdient vooral
+in grote stijgingen en staat daartussen jaren stil.
+
+```bash
+python scripts/fetch_binance_history.py --timeframes 1d --end 2026-12-05 --symbols <munten>
+python scripts/research/verify_trend_breakout_binance.py --universe --grid
+```
+
 ## Opnieuw draaien
 
 ```bash
