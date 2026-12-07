@@ -106,6 +106,69 @@ def find_pivots(
     )
 
 
+def find_swings(
+    high: np.ndarray,
+    low: np.ndarray,
+    close: np.ndarray,
+    close_ns: np.ndarray,
+    atr: np.ndarray,
+    k: float,
+    *,
+    expire_on_break: bool = True,
+) -> PivotSet:
+    """Swing tops/bottoms by the size of the move away from them ("zigzag"), not by bar count.
+
+    While price rises the highest high is the candidate top. It becomes a top once a candle
+    closes at least ``k`` times the ATR below it; from then on the lowest low is the candidate
+    bottom, confirmed by a close ``k`` ATR above it. Tops and bottoms therefore alternate and
+    each one stands for a move of at least ``k`` ATR. Causal: a swing is visible from the
+    close of its confirming candle, and ``atr[i]`` must only use candles up to ``i``.
+    """
+    n = len(high)
+    prices: list[float] = []
+    kinds: list[bool] = []
+    froms: list[int] = []
+    untils: list[int] = []
+
+    def add(price: float, is_high: bool, conf: int) -> None:
+        until = _NEVER
+        if expire_on_break:
+            rest = close[conf + 1 :]
+            after = np.nonzero(rest > price if is_high else rest < price)[0]
+            if after.size:
+                until = int(close_ns[conf + 1 + after[0]])
+        prices.append(float(price))
+        kinds.append(is_high)
+        froms.append(int(close_ns[conf]))
+        untils.append(until)
+
+    leg = 0  # +1: looking for a top, -1: looking for a bottom, 0: no swing yet
+    hi_i = lo_i = 0
+    for i in range(n):
+        a = atr[i]
+        if np.isnan(a):
+            hi_i = lo_i = i
+            continue
+        if leg != -1 and high[i] >= high[hi_i]:
+            hi_i = i
+        if leg != 1 and low[i] <= low[lo_i]:
+            lo_i = i
+        if leg != -1 and close[i] <= high[hi_i] - k * a and i > hi_i:
+            add(high[hi_i], True, i)
+            leg = -1
+            lo_i = hi_i + 1 + int(np.argmin(low[hi_i + 1 : i + 1]))
+        elif leg != 1 and close[i] >= low[lo_i] + k * a and i > lo_i:
+            add(low[lo_i], False, i)
+            leg = 1
+            hi_i = lo_i + 1 + int(np.argmax(high[lo_i + 1 : i + 1]))
+    return PivotSet(
+        np.array(prices, dtype=np.float64),
+        np.array(kinds, dtype=bool),
+        np.array(froms, dtype=np.int64),
+        np.array(untils, dtype=np.int64),
+    )
+
+
 def weekly_zones(
     pivots: PivotSet,
     half_width_pct: float,

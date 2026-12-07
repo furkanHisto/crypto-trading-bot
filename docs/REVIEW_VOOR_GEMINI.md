@@ -438,3 +438,48 @@ openingskoers is voor een mens niet meer haalbaar op het moment dat het signaal 
 is; funding van de lopende maand telt als nul tot het maandbestand verschijnt; de 26
 munten zijn op omzet van vandaag gekozen uit de 79 geteste munten.
 
+## 12. Tweede ronde dagkaart: BTC, score per trade (toegevoegd op 2026-12-07)
+
+Code: `scripts/research/btc_setup_score.py` (`run`, `report`, `swings`, `swings-report`) en
+`scripts/research/plot_setup_examples.py`. Uitkomsten: `docs/STRATEGIE.md`, hoofdstuk
+"Tweede ronde dagkaart".
+
+### 12.1 Wijzigingen in de simulator
+
+* `Params.retest_window = 0` schakelt de limiet uit (`engine.py`, hoofdlus).
+* `run_stream(..., gate=...)`: per instapcandle de enige richting die geopend mag worden.
+  De controle staat in `open_trade` en gebruikt de waarde op de beslis-candle. Een
+  geweigerde retest telt wel mee in het aantal retests.
+* Elke trade krijgt `break_ns`: de sluittijd van de doorbraakcandle van zijn opzet.
+* `levels.find_swings`: toppen en bodems op grootte (close minstens `k` ATR van het
+  uiterste vandaan), zichtbaar vanaf het slot van de bevestigende candle.
+* Controle: de hoofdversie geeft op 15m, 1h en 4h exact dezelfde trades en R-som als voor
+  de wijziging (15.630 / 7.665 / 3.457 trades). Tests: 129 geslaagd.
+
+### 12.2 Hoe de poort ("gate") is gebouwd
+
+`build_gates`: laatste gesloten dagcandle per instapcandle; laatste doorbraak in één
+candle daarvoor; open als die minder dan 5 dagen oud is en de laatste dagclose buiten de
+band nog aan die kant ligt. Variant "vanaf het moment zelf": op elke 5m-close wordt de
+dagband van gisteren bijgewerkt met de actuele prijs (EMA: `e + 2/35·(p − e)`, SMA:
+`s + (p − c[−21])/21`); de poort gaat open bij de eerste 5m-close voorbij die band terwijl
+gisteren aan de andere kant sloot, en bij "groot" bovendien pas als het dagbereik tot dan
+toe ≥ 1,5 ATR van gisteren is.
+
+### 12.3 Zwakke punten van deze test
+
+23. BTC alleen: 80 dagtrades, 25 grote doorbraken in één candle. De 13 andere munten zijn
+    als controle gebruikt; het BTC-resultaat op 5m komt daar niet terug.
+24. De vensterlengte (5 dagen) en de drempel (1,5 ATR) zijn vooraf gekozen op basis van de
+    foto's van de gebruiker, niet geoptimaliseerd, maar ook niet op gevoeligheid getest.
+    De eerdere test gebruikte 7 dagen en "1 of 2 candles".
+25. De acht scorepunten wegen gelijk. Een geleerd gewicht per punt is bewust niet
+    geprobeerd (overfitting op 2.500 BTC-trades); het is wel de voor de hand liggende
+    volgende stap en zou op de controlemunten gevalideerd moeten worden.
+26. Scorepunt "top of bodem achter de instap" gebruikt zigzag-niveaus van het laatste jaar,
+    ook als ze al gebroken zijn; een andere definitie kan iets anders geven.
+27. "Winnend" is r_net > 0. Door de stop op instapprijs en de uitstap in twee stappen zijn
+    veel winnende trades klein (+0,1 tot +0,5 R).
+28. De top/bodem-test gebruikt vaste doelen in R, geen bekende zones als doel.
+29. Vierde testronde op dezelfde data: de kans op een toevalstreffer neemt toe.
+

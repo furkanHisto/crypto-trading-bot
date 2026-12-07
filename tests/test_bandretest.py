@@ -9,7 +9,7 @@ import pandas as pd
 import pytest
 
 from src.bandretest.engine import Params, run_stream, symbol_from_5m
-from src.bandretest.levels import find_pivots, weekly_touch_zones, weekly_zones
+from src.bandretest.levels import find_pivots, find_swings, weekly_touch_zones, weekly_zones
 
 FIVE_MIN_MS = 300_000
 # No filters / targets so a test isolates the entry and stop logic.
@@ -249,6 +249,26 @@ def test_retest_after_window_is_ignored():
     assert trades == []
 
 
+def test_retest_window_zero_means_no_limit():
+    closes = base_path() + [103.0] * (PLAIN.retest_window + 2)
+    j = len(closes) - 1
+    sd, trades, _ = run(closes, {j: {"low": 99.0}}, replace(PLAIN, retest_window=0))
+    assert len(trades) == 1
+    # The trade remembers the breakout it belongs to: the first close above the band.
+    assert trades[0]["break_ns"] == sd.tfs["15m"].close_ns[len(base_path()) - 4]
+
+
+def test_gate_only_allows_the_given_direction_at_the_entry_candle():
+    closes = base_path() + [103.0]
+    j = len(closes) - 1
+    sd = symbol_from_5m("TEST", make_5m(closes, {j: {"low": 99.8}}))
+    n = len(sd.tfs["15m"].c)
+    for value, expected in ((1, 1), (-1, 0), (0, 0)):
+        trades, stats = run_stream(sd, "15m", PLAIN, gate=np.full(n, value))
+        assert len(trades) == expected
+        assert stats["skip_gate"] == 1 - expected
+
+
 def test_close_through_band_flips_setup_to_short():
     # Breakout up, then a candle closes below the band: new breakout down, short on retest.
     closes = base_path() + [96.0, 96.0, 96.0]
@@ -361,6 +381,22 @@ def test_pivot_only_visible_after_right_side_confirmation():
     assert tops.tolist() == [9.0]
     assert piv.active_from_ns[piv.is_high][0] == close_ns[3 + 2]
     assert piv.active(close_ns[4])[0].size == 0  # not yet confirmed
+
+
+def test_swings_by_size_alternate_and_are_only_visible_after_the_move_away():
+    close = np.array([10, 11, 12, 13, 12.5, 11, 9, 8, 8.5, 10.5, 12, 14], dtype=float)
+    high, low = close + 0.2, close - 0.2
+    close_ns = (np.arange(len(close)) + 1) * 10
+    atr = np.full(len(close), 1.0)
+    sw = find_swings(high, low, close, close_ns, atr, 2.0, expire_on_break=False)
+    assert sw.price.tolist() == [9.8, 13.2, 7.8]
+    assert sw.is_high.tolist() == [False, True, False]
+    # Top at candle 3: confirmed by the first close 2 ATR below it (candle 5, close 11).
+    assert sw.active_from_ns.tolist() == [close_ns[2], close_ns[5], close_ns[9]]
+    # Cutting off the future does not change what was already visible.
+    cut = find_swings(high[:8], low[:8], close[:8], close_ns[:8], atr[:8], 2.0, expire_on_break=False)
+    assert cut.price.tolist() == [9.8, 13.2]
+    assert cut.active_from_ns.tolist() == [close_ns[2], close_ns[5]]
 
 
 def test_weekly_zone_needs_two_touches_and_is_causal():

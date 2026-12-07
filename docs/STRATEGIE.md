@@ -649,6 +649,164 @@ Nagerekend op de herstelde data: de dagstrategie geeft exact dezelfde 2.297 trad
 +0,27 R; de hoofdversie van de band-retest verschuift per timeframe hooguit 0,02 R; de
 cijfers van "Dagkaart eerst" hooguit 0,01 R. Geen enkele conclusie verandert.
 
+## Tweede ronde dagkaart: alleen BTC, score per trade (getest op 2026-12-07)
+
+Script: `scripts/research/btc_setup_score.py`, grafieken: `scripts/research/plot_setup_examples.py`
+(uitvoer in `docs/voorbeelden/`). Gevraagd: alleen BTC; bij een dagcandle die in één keer
+door de band gaat en groot is, instappen op 5m/15m/1h en niet op de dag-retest; de limiet
+van 12 candles voor de dag-retest laten vallen; toppen en bodems op de dagkaart beter
+herkennen; elke trade een score geven en de winstkans per score bekijken.
+
+BTC alleen is weinig: 80 trades op de dagkaart in zeven jaar. Daarom staat bij elk cijfer
+ook hetzelfde cijfer voor de 13 andere munten met 5m-data. Een BTC-uitkomst die daar niet
+terugkomt, is waarschijnlijk toeval.
+
+### Wat is aangepast
+
+* `retest_window=0` in de simulator betekent: geen limiet. De opzet blijft staan tot de
+  dagband de andere kant op breekt.
+* "Doorbraak in één candle": de dagcandle sluit voorbij de band en de candle ervoor sloot
+  aan de andere kant. "Groot": het bereik van die candle is minstens 1,5 keer de ATR(14).
+  Let op: op de dagkaart is de band smal, dus 48 van de 80 BTC-doorbraken gaan in één
+  candle. Pas "en groot" maakt het bijzonder (22 van de 80).
+* Instap op de lagere timeframe: de gewone band-retest van die timeframe (stop 2%, doel op
+  de eerstvolgende bekende zone, uitstap in twee stappen), alleen in de richting van de
+  dagdoorbraak en alleen tot 5 dagen erna. Twee startmomenten getest: na het slot van de
+  dagcandle, en al tijdens de dag zelf zodra een 5m-candle voorbij de dagband sluit.
+* Toppen en bodems: nieuwe functie `find_swings` ("zigzag"). Een top telt pas als de prijs
+  er minstens 2 (of 3) keer de dag-ATR onder is gesloten. Dat geeft minder, grotere toppen
+  en bodems dan de oude regel met 5 candles links en rechts (BTC: 150 in plaats van 285).
+
+### 1. Dag-retest zonder limiet van 12 candles
+
+| | BTC | 13 andere munten |
+|---|---|---|
+| met limiet van 12 | 78 trades, −0,15 R (−0,39..+0,18) | 1.030 trades, +0,60 R (+0,11..+1,19) |
+| zonder limiet | 80 trades, +0,15 R (−0,31..+0,78) | 1.184 trades, +0,56 R (+0,14..+1,06) |
+| retest later dan 12 candles | 25 trades, +0,65 R | 321 trades, +0,14 R (−0,14..+0,45) |
+| retest binnen 12 candles | 55 trades, −0,08 R | 863 trades, +0,71 R (+0,15..+1,40) |
+| sinds 2023, zonder limiet | 45 trades, −0,12 R | 639 trades, +0,06 R (−0,09..+0,25) |
+
+De limiet weglaten kost niets en levert niets aantoonbaars op. Bij BTC lijken de late
+retests beter, bij de andere munten juist slechter; dat spreekt elkaar tegen. Het plusje
+van de andere munten komt net als eerder uit vijf trades van 2020–2021 (546 van de 658 R).
+
+"Geen trade op de dag-retest na een doorbraak in één candle": geen steun. BTC: retests na
+zo'n doorbraak +0,30 R (48 trades), na een gewone doorbraak −0,07 R (32). Andere munten:
++0,55 R tegen +0,57 R. Na een *grote* doorbraak in één candle: BTC +0,11 R (22 trades)
+tegen +0,17 R voor de rest; andere munten +0,21 R tegen +0,66 R. Alleen dat laatste wijst
+een beetje in de richting van de regel, en de marges overlappen.
+
+### 2. Grote doorbraak in één dagcandle → instap op 5m, 15m of 1h
+
+Gemiddeld resultaat per trade in R na kosten (95%-marge tussen haakjes waar er genoeg
+trades zijn).
+
+| BTC | alle trades van die timeframe | na slot dagcandle, groot | vanaf het moment zelf, groot |
+|---|---|---|---|
+| 5m | 1.198: −0,06 | 60: +0,18 (−0,02..+0,36) | 67: +0,15 (−0,04..+0,34) |
+| 15m | 704: −0,05 | 54: −0,02 (−0,31..+0,34) | 55: −0,04 (−0,34..+0,33) |
+| 1h | 350: −0,10 | 16: +0,32 | 16: +0,32 |
+
+| 13 andere munten | alle trades | na slot dagcandle, groot | vanaf het moment zelf, groot |
+|---|---|---|---|
+| 5m | 26.126: −0,05 | 1.124: 0,00 (−0,09..+0,08) | 1.354: −0,01 (−0,09..+0,07) |
+| 15m | 14.926: −0,05 | 757: +0,01 (−0,12..+0,16) | 810: +0,01 (−0,13..+0,16) |
+| 1h | 7.315: +0,02 | 283: −0,06 (−0,23..+0,13) | 295: −0,06 (−0,22..+0,13) |
+
+Bij BTC lijkt 5m na een grote dagdoorbraak te werken (+0,15 tot +0,18 R, 68% winnende
+trades), en "klein" doet het slechter (−0,10 R, 37 trades). Maar: het zijn 60–67 trades uit
+maar 25 doorbraken, de marge loopt door nul, sinds 2023 is het 0,00 R (24 trades), en de
+13 andere munten geven precies nul. Per munt loopt dezelfde regel van −0,29 R (TRX) tot
++0,43 R (SOL); BTC zit daar gewoon tussenin. Dit is dus geen bewezen voordeel. Wat wel
+klopt: het filter haalt de verliezende 5m-strategie (−0,05 R) naar ongeveer nul.
+
+### 3. Toppen en bodems op de dagkaart, met de betere herkenning
+
+Eerste terugkeer naar een top of bodem, stop 0,5 ATR, doel 2 R (bij "na afwijzing": stop
+achter de afwijzende candle).
+
+| | BTC | 13 andere munten |
+|---|---|---|
+| ertegenin, oude regel (5 candles) | 285: −0,30 R (−0,47..−0,12) | 3.670: −0,21 R (−0,26..−0,15) |
+| ertegenin, zigzag 2 ATR | 150: −0,31 R (−0,54..−0,06) | 2.064: −0,18 R (−0,25..−0,10) |
+| ertegenin, zigzag 3 ATR | 83: −0,22 R (−0,56..+0,15) | 978: −0,22 R (−0,32..−0,13) |
+| ertegenin na afwijzing op dagslot, zigzag 2 ATR | 66: −0,42 R (−0,69..−0,15) | 972: −0,11 R (−0,24..+0,02) |
+| meegaan met de doorbraak, oude regel | 285: +0,09 R (−0,10..+0,29) | 3.670: +0,15 R (+0,08..+0,23) |
+| meegaan met de doorbraak, zigzag 2 ATR | 150: +0,07 R (−0,19..+0,33) | 2.064: +0,13 R (+0,04..+0,22) |
+| meegaan met de doorbraak, zigzag 3 ATR | 83: −0,01 R (−0,33..+0,28) | 978: +0,13 R (+0,01..+0,24) |
+
+De betere herkenning verandert de uitkomst niet. Een top of bodem is een goed signaal voor
+de *doorbraak* (meegaan), niet voor de terugkaatsing. Ook wachten tot een dagcandle het
+niveau eerst afwijst helpt niet. De nieuwe herkenning geeft wel minder en duidelijkere
+niveaus, wat prettig is als doel (take-profit) en voor de score.
+
+### 4. Score per trade
+
+Acht punten, elk één punt, vooraf vastgelegd en bekend op het moment van instap:
+dagband aan de goede kant; weekband aan de goede kant; doorbraak in één dagcandle in de
+richting van de trade (hooguit 5 dagen oud); die candle was groot; een dagtop of -bodem
+ligt vlak achter de instap (binnen 1,5 keer de stopafstand); minstens 2 R ruimte tot de
+eerste zone; weekband ligt niet in de weg (niet erin en niet binnen 2 R ervoor); dagkaart
+niet zijwaarts (hooguit 2 wisselingen van bandzijde in 40 dagen).
+
+Alle band-retest-trades (5m, 15m, 1h, 4h en 1d zonder limiet):
+
+| score | BTC: trades, winnend, gemiddeld | 13 andere (5m/15m/1h): trades, winnend, gemiddeld |
+|---|---|---|
+| 0 | 36, 50%, +0,04 R | 670, 42%, −0,17 R |
+| 1 | 216, 46%, −0,12 R | 4.453, 45%, −0,06 R |
+| 2 | 496, 48%, −0,07 R | 9.886, 46%, −0,06 R |
+| 3 | 626, 48%, −0,08 R | 12.676, 46%, −0,03 R |
+| 4 | 552, 46%, −0,09 R | 10.231, 46%, −0,04 R |
+| 5 | 472, 42%, −0,05 R | 8.186, 45%, 0,00 R |
+| 6 | 122, 47%, −0,04 R | 1.937, 46%, −0,05 R |
+| 7 | 22, 64%, +0,08 R | 301, 43%, −0,17 R |
+| 8 | 4, 100%, +0,95 R | 27, 33%, +1,53 R |
+
+De score sorteert trades niet. De winstkans is bij elke score 42–50%; de samenhang tussen
+score en resultaat is nul (BTC −0,07, andere munten −0,03). Score 6 of hoger: BTC 148
+trades, 51% winnend, 0,00 R; andere munten 2.591 trades, 42% winnend, −0,01 R. De 26
+BTC-trades met score 7–8 zien er goed uit, maar bij de andere munten doet score 7 het
+slecht (−0,17 R).
+
+Per punt, BTC (gemiddelde met / zonder): eendaagse doorbraak +0,11 / −0,09 R; weekband
+goede kant −0,03 / −0,11 R; weekband niet in de weg −0,05 / −0,13 R; top of bodem achter
+de instap −0,05 / −0,09 R. De andere vier punten wijzen de verkeerde kant op: dagband
+goede kant −0,09 / −0,05 R, 2 R ruimte −0,11 / −0,04 R, niet zijwaarts −0,10 / −0,02 R.
+Bij de 13 andere munten is elk verschil hooguit 0,09 R.
+
+### Voorbeelden (`docs/voorbeelden/`)
+
+Gekozen met een vaste regel (eerste trade na de doorbraak, laatste winnende, laatste
+verliezende), niet op het oog.
+
+1. `1_situatie_28-feb-2022.png`: de grote groene dagcandle van 28 februari 2022. De bot
+   stapte de volgende ochtend op 5m long in op 43.238 (stop 42.374, doel 44.777): helft
+   op het doel eruit, rest op de instapprijs, +0,8 R. Op 4 maart brak de dagkaart weer
+   omlaag en volgden shorts met wisselend resultaat. Een trade op de dag-retest nam de bot
+   daar niet: hij zat nog short vanaf 30 november 2021 (+7,1 R, gesloten op 28 maart).
+2. `2_situatie_1-okt-2021.png`: 1 oktober 2021. Instap op 5m dezelfde dag om 14:15 UTC op
+   47.218, +0,2 R; daarna +0,9 R (5 okt) en −1,1 R (6 okt). De dag-retest kwam pas op
+   27 oktober (26 candles na de doorbraak, dus alleen zonder limiet): +0,9 R.
+3. `3_goed_en_slecht_5m.png`: laatste winnende (23 jan 2026, short, +1,0 R) en laatste
+   verliezende (2 aug 2026, short, −1,0 R) 5m-trade van deze opzet.
+4. `4_dag-retest_laatste_trades.png`: de laatste drie trades op de dag-retest (okt 2026):
+   −1,0 R, −1,1 R, +1,0 R.
+
+### Samengevat
+
+* Geen enkel onderdeel van deze ronde geeft een aantoonbaar voordeel. Het beste spoor is
+  "5m-instap na een grote doorbraak in één dagcandle" bij BTC, maar dat rust op 25
+  gebeurtenissen en komt bij 13 andere munten niet terug.
+* Meer punten die samenvallen geeft geen hogere winstkans. Een score op deze acht punten
+  is dus niet bruikbaar om trades te kiezen.
+* Toppen en bodems: meegaan met de doorbraak werkt licht, ertegenin handelen verliest,
+  ook met de betere herkenning.
+* Dit is de vierde ronde tests op dezelfde zeven jaar data. Hoe meer varianten, hoe groter
+  de kans dat er één toevallig goed uitkomt. Een BTC-plusje van 60 trades telt daarom niet
+  als bewijs; alleen een papieren test vooruit in de tijd kan dat geven.
+
 ## Opnieuw draaien
 
 ```bash

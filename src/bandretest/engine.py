@@ -4,8 +4,8 @@ Rules (see docs/STRATEGIE.md for the plain-language version):
 
 1. Breakout  - a candle closes fully on the other side of the band. No entry on that candle.
 2. Retest    - price comes back and touches the band: trade in the breakout direction.
-               The first retest must come within ``retest_window`` candles, later retests
-               within ``retest_window`` candles of the previous one. A new retest needs at
+               The first retest must come within ``retest_window`` candles (0 = no limit), later
+               retests within ``retest_window`` candles of the previous one. A new retest needs at
                least one candle in between that did not touch the band.
 3. Invalid   - a candle closes fully on the opposite side: that is a new breakout the other way.
 4. Stop      - just beyond the far side of the band, never further than ``sl_max_pct`` from entry.
@@ -68,7 +68,7 @@ class Params:
     sl_buffer_pct: float = 0.001  # stop this far beyond the far side of the band
     sl_max_pct: float = 0.01  # stop never further than this from entry
     sl_min_pct: float = 0.0  # stop never closer than this to entry (0 = off)
-    retest_window: int = 12
+    retest_window: int = 12  # 0 = no limit: the setup lasts until the band breaks the other way
     max_retests: int = 3  # 0 = unlimited
     # First retest that may be traded. 2 = wait until the first retest has held (price
     # touched the band, did not close through it and moved away again) and enter on the next.
@@ -303,8 +303,12 @@ def run_stream(
     p: Params,
     manual_zones: ZoneSet | None = None,
     record: bool = False,
+    gate: np.ndarray | None = None,
 ) -> tuple[list[dict], dict]:
     """Run the strategy on one symbol and one entry timeframe.
+
+    ``gate`` (optional, one value per entry candle): the only direction that may be opened
+    at that candle (+1 long, -1 short, 0 nothing). It must be known at the candle's open.
 
     Returns ``(trades, stats)``: one dict per trade, plus counters of skipped retests.
     """
@@ -353,7 +357,8 @@ def run_stream(
 
     trades: list[dict] = []
     stats = {"breakouts": [], "retests": 0, "skip_busy": 0, "skip_filter_htf": 0, "skip_zone": 0, "skip_zone_flip": 0, "skip_trend": 0,
-             "skip_rr": 0, "skip_sl": 0, "skip_nodata": 0}
+             "skip_rr": 0, "skip_sl": 0, "skip_nodata": 0, "skip_gate": 0}
+    gate_l = gate.tolist() if gate is not None else None
 
     def decide(j_dec: int, d: int, fill: float, band_far: float):
         """Apply stop, filters and target at decision candle ``j_dec``. None -> skip."""
@@ -690,6 +695,9 @@ def run_stream(
 
     def open_trade(j: int, q0: int, d: int, fill: float, band_far: float, j_dec: int,
                    retest_no: int, intrabar: bool) -> int | None:
+        if gate_l is not None and gate_l[j_dec] != d:
+            stats["skip_gate"] += 1
+            return None
         dec = decide(j_dec, d, fill, band_far)
         if dec is None:
             return None
@@ -708,6 +716,7 @@ def run_stream(
                 "target_kind": kind,
                 "target_r": (abs(target - fill) / dist) if target is not None else np.nan,
                 "retest_no": retest_no,
+                "break_ns": e_close_ns[setup_start],
                 "confluence": confluence,
                 **res,
             }
@@ -717,6 +726,7 @@ def run_stream(
     side_prev = 0
     side_since = 0  # candle index of the previous breakout
     setup_dir = 0
+    setup_start = 0  # candle of the breakout the current setup belongs to
     setup_last = 0
     retests = 0
     armed = False
@@ -729,7 +739,7 @@ def run_stream(
         if math.isnan(up_prev):  # warm-up
             continue
 
-        if setup_dir != 0 and (j - setup_last) > p.retest_window:
+        if setup_dir != 0 and p.retest_window > 0 and (j - setup_last) > p.retest_window:
             setup_dir, pending = 0, False
 
         if setup_dir != 0 and p.entry_mode != "close_in":
@@ -828,7 +838,7 @@ def run_stream(
 
         if b != 0 and b != side_prev:
             if side_prev != 0 and (j - side_since) >= p.min_bars_prev_side:
-                setup_dir, setup_last, retests, pending = b, j, 0, False
+                setup_dir, setup_start, setup_last, retests, pending = b, j, j, 0, False
                 armed = not p.first_retest_needs_gap
                 stats["breakouts"].append((j, b))
             else:
