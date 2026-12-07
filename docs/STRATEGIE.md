@@ -608,6 +608,35 @@ python scripts/research/daily_band_strategy.py pivots --mode fade
 python scripts/research/daily_band_strategy.py --universe 65 pivots --mode break
 ```
 
+## Papieren test van de trendstrategie (gestart 2026-12-08)
+
+De dagstrategie `trend_breakout_v1` loopt op papier: er worden geen orders geplaatst.
+
+- **Stand:** `paper/trend_breakout/STATUS.md` (leesbaar), `trades.csv` en `positions.csv`.
+- **Instellingen:** `config/trend_paper.yaml`. Start $10.000, 0,5% risico per trade, 26
+  munten: van de 79 geteste munten degene die nog verhandeld worden en over de laatste 30
+  dagen gemiddeld minstens $15 miljoen per dag omzetten.
+- **Werking:** `scripts/run_trend_paper.py` haalt de dagcandles opnieuw op uit het publieke
+  Binance-archief, speelt de regels na vanaf de startdatum en schrijft de stand opnieuw.
+  Er is geen opgeslagen toestand: een gemiste of dubbele run kan niets stukmaken. Open
+  posities die er vóór de startdatum al "zouden zijn" tellen niet mee; de rekening begint leeg.
+- **Regels:** `src/paper/trend_replay.py`. Op alle 79 munten over 2020–2026 geeft deze code
+  exact dezelfde 2.297 trades als de eerder gecontroleerde backtest.
+- **Vertraging:** het archief verschijnt 8 tot 12 uur na het dagslot (00:00 UTC). De instap
+  telt op de openingskoers van de dag, zoals in de backtest. Voor meehandelen met echt geld
+  is later een directe koersbron nodig.
+- **Funding** van de lopende maand komt pas na afloop van de maand in het archief en telt
+  tot dan als nul.
+
+Wat de test moet laten zien: of het resultaat per trade in de buurt blijft van de backtest
+(+0,15 R tot +0,27 R, met 30 tot 50% terugval onderweg). Dat vraagt minstens enkele
+tientallen gesloten trades; een paar weken zegt niets.
+
+```bash
+python scripts/run_trend_paper.py                 # stand bijwerken
+python scripts/run_trend_paper.py --start 2026-06-01 --out /tmp/proef   # wat als eerder gestart
+```
+
 ## Opnieuw draaien
 
 ```bash

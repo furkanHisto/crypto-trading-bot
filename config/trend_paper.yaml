@@ -1,0 +1,45 @@
+# Paper test of the daily trend strategy (trend_breakout_v1). No orders are ever placed.
+# Changing anything here changes the whole ledger, because every run replays from start_date.
+
+start_date: 2026-12-08   # first day on which the paper account may enter (00:00 UTC open)
+data_start: 2024-01-01   # history used for the indicators (EMA 200 needs a long run-up)
+initial_equity_usd: 10000
+risk_per_trade_pct: 0.5  # share of the account lost when a trade hits its first stop
+
+# Rules: breakout above the highest high / below the lowest low of 40 days on the daily
+# close, only with the EMA 200, stop 3 x ATR14, then a stop at the 20-day low / high.
+entry_lookback: 40
+atr_stop_mult: 3.0
+ema_period: 200
+taker_fee_pct: 0.06      # BloFin taker fee per side
+slippage_pct: 0.03       # per side
+
+# The 26 coins from the 79 tested ones (Binance futures listed in 2020) that still trade
+# and averaged at least $15M a day in volume over the 30 days up to 2026-12-05.
+symbols:
+  - BTCUSDT
+  - ETHUSDT
+  - ZECUSDT
+  - SOLUSDT
+  - XRPUSDT
+  - NEARUSDT
+  - BNBUSDT
+  - DOGEUSDT
+  - UNIUSDT
+  - ADAUSDT
+  - LINKUSDT
+  - AVAXUSDT
+  - AAVEUSDT
+  - XMRUSDT
+  - LTCUSDT
+  - FILUSDT
+  - BCHUSDT
+  - XLMUSDT
+  - TRXUSDT
+  - DOTUSDT
+  - ALGOUSDT
+  - KAVAUSDT
+  - DASHUSDT
+  - CRVUSDT
+  - ETCUSDT
+  - ATOMUSDT
