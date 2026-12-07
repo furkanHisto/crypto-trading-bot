@@ -390,8 +390,15 @@ Rekeningcurve (winst telt mee, open trades op dagkoers):
 | 65 overige munten, 0,2% | +7% | 30% | mrt 2024 – dec 2024 |
 | Bitcoin kopen en vasthouden | +27% | 77% | nov 2021 – mrt 2024 |
 
-Conclusie: de dagstrategie heeft een aantoonbaar maar bescheiden voordeel (+0,15 R tot
-+0,27 R per trade op munten die niet achteraf zijn gekozen). De +81% uit de spec komt
+De marges in de tabel nemen aan dat trades los van elkaar staan. Dat klopt niet: trades
+op verschillende munten in dezelfde maand winnen en verliezen samen. Met hele maanden
+opnieuw getrokken wordt het 95%-interval: alle 79 munten +0,06 tot +0,51 R; de 65 overige
+munten −0,03 tot +0,33 R; alle 79 vanaf 2022 −0,04 tot +0,34 R; shorts −0,11 tot +0,28 R.
+
+Conclusie: de dagstrategie heeft waarschijnlijk een bescheiden voordeel (+0,15 R tot
++0,27 R per trade op munten die niet achteraf zijn gekozen), maar het bewijs is dunner
+dan de tabel doet lijken: op de niet-gekozen munten en op de jaren vanaf 2022 valt nul
+net binnen de marge. De +81% uit de spec komt
 van een gunstig venster en van munten die achteraf winnaars bleken; de 14,9% terugval
 uit de spec is te laag, over 2020–2026 is het 30% tot 50%. De strategie verdient vooral
 in grote stijgingen en staat daartussen jaren stil.

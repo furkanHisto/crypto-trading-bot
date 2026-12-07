@@ -150,6 +150,23 @@ def summarize(d: pd.DataFrame) -> dict:
     }
 
 
+def clustered_interval(d: pd.DataFrame, draws: int = 5000) -> str:
+    """95% interval of the mean R per trade when whole entry months are resampled.
+
+    Trades opened in the same month tend to win or lose together, so the plain
+    ``1.96 * sd / sqrt(n)`` margin is too narrow. Resampling months keeps that link.
+    """
+    m = d.groupby(d["entry_time"].dt.tz_localize(None).dt.to_period("M"))["r_net"].agg(
+        ["sum", "count"]
+    )
+    m = m.reindex(pd.period_range(m.index.min(), m.index.max(), freq="M"), fill_value=0)
+    tot, cnt = m["sum"].to_numpy(), m["count"].to_numpy()
+    pick = np.random.default_rng(1).integers(0, len(tot), (draws, len(tot)))
+    means = tot[pick].sum(axis=1) / np.maximum(cnt[pick].sum(axis=1), 1)
+    lo, hi = np.percentile(means, [2.5, 97.5])
+    return f"{d['r_net'].mean():+.3f} R, per maand geclusterd 95%: {lo:+.3f} tot {hi:+.3f} (n={len(d)})"
+
+
 def equity_curve(data_dir: Path, trades: pd.DataFrame, risk: float = 0.01) -> pd.Series:
     """Daily account value (start = 1.0), open trades marked to the daily close.
 
@@ -306,6 +323,8 @@ def main() -> None:
         f"Aandeel van de beste 10 trades in de totale winst: {100 * df.nlargest(10, 'r_net')['r_net'].sum() / df['r_net'].sum():.0f}%\n"
     )
     lookahead_check(data_dir, SPEC_COINS + OTHER_COINS, a.n, a.k, "2024-07-01")
+    print("\nMarge met samenhang tussen trades (hele maanden opnieuw getrokken):")
+    print("  14 munten:", clustered_interval(df))
     if a.universe:
         rest = sorted(
             p.name
@@ -337,6 +356,13 @@ def main() -> None:
         print("Rekeningcurve 0,2% risico:", curve_stats(equity_curve(data_dir, u, risk=0.002)))
         both = pd.concat([df, u])
         print("Alle munten samen:", summarize(both))
+        y22 = pd.Timestamp("2022-01-01", tz="UTC")
+        print("  65 overige:", clustered_interval(u))
+        print("  65 overige vanaf 2022:", clustered_interval(u[u["entry_time"] >= y22]))
+        print("  alle munten:", clustered_interval(both))
+        print("  alle munten vanaf 2022:", clustered_interval(both[both["entry_time"] >= y22]))
+        print("  alle munten long:", clustered_interval(both[both["dir"] == 1]))
+        print("  alle munten short:", clustered_interval(both[both["dir"] == -1]))
         print(
             "  long:",
             summarize(both[both["dir"] == 1]),
