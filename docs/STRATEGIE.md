@@ -485,6 +485,129 @@ python scripts/fetch_binance_history.py --timeframes 1d --end 2026-12-05 --symbo
 python scripts/research/verify_trend_breakout_binance.py --universe --grid
 ```
 
+## Dagkaart eerst (`strat_2.docx`, getest op 2026-12-07)
+
+De tweede uitleg zet de dagkaart voorop. Hij heeft zes onderdelen. Stop, doel en
+positiegrootte staan er niet in; die zijn hieronder ingevuld en als aanname gemarkeerd.
+
+| # | Regel uit de uitleg | Zo getest |
+|---|---|---|
+| 1 | Prijs breekt door de dagband, instap op de retest | Band-retest met 1d als instap-timeframe |
+| 2 | Dagcandle gaat in 1 of 2 candles door de band: instap zoeken op 4h/1h (of 15m/5m) | Trades op 5m/15m/1h/4h in de eerste 7 dagen na zo'n doorbraak, in dezelfde richting |
+| 3 | Dagkaart zijwaarts in de band: geen trade | Dagtrades gesorteerd op hoe zijwaarts de dagkaart was |
+| 4 | Positie openen als een lokale top of bodem (1d, 1w) weer wordt bereikt | Beide lezingen: terugkaatsen (short op de top) en doorbreken (long door de top) |
+| 5 | Geen long onder een gebroken weekzone, of long met doel in die zone | `zone_flip_filter` op de dagtrades; de zone is al een doel |
+| 6 | Instap gemist: op 5m/15m/1h een trade zoeken in de richting van de dagkaart | Zelfde als 2, plus de eerdere `trend_filter_1d` |
+
+Data: de 14 munten met 5m-historie en, als controle, 65 andere munten die Binance in 2020
+als future had (orders daar op 15m-candles afgehandeld). Marges zijn 95%-intervallen met
+hele maanden opnieuw getrokken.
+
+### 1. Retest op de dagband
+
+Aannames: doorbraak op de slotkoers, limietorder op de bandrand, stop 0,1% voorbij de verre
+bandrand maar minimaal 2% en maximaal 10% (gemiddeld 3,2%), stop naar de instap bij +1R,
+helft eruit op het dichtstbijzijnde obstakel (dagtop/-bodem, weekband, weekzone), de andere
+helft loopt mee achter de weekband.
+
+| Munten | Trades | Gemiddeld | Marge | Vanaf 2023 | Beste 5 trades |
+|---|---|---|---|---|---|
+| 14 | 1.107 | +0,55 R | +0,09 tot +1,11 | +0,01 R (−0,13 tot +0,17) | 547 R van de 607 R |
+| 65 andere | 5.468 | +0,09 R | −0,08 tot +0,31 | −0,03 R | 644 R van de 471 R |
+| alle 79 | 6.575 | +0,16 R | −0,03 tot +0,42 | −0,02 R (−0,15 tot +0,13) | |
+
+- 77% van de trades verliest. De winst komt van een handvol longs uit eind 2020 – begin
+  2021 die maanden zijn vastgehouden met een stop van 2% (ADA +215 R, BNB +182 R, EGLD
+  +307 R). Zonder de beste tien trades is het gemiddelde op 79 munten −0,02 R.
+- Per jaar, 14 munten: 2020 +2,28 R, 2021 +0,61, 2022 +0,19, 2023 +0,04, 2024 −0,01,
+  2025 +0,05, 2026 −0,06. Longs +1,10 R, shorts +0,01 R.
+- De instap zelf, los van het uitstappen (vaste stop achter de band, vast doel, geen
+  filters): doel 2R geeft +0,08 R op 14 munten (0,00 tot +0,16) en +0,02 R op 65 munten
+  (−0,03 tot +0,07); doel 3R +0,15 R en +0,02 R. Niet van nul te onderscheiden.
+- Zonder de meelopende helft (alles eruit op het doel of de dagband): +0,06 R en +0,01 R.
+- Hele-candle-doorbraak, alleen tweede retest en een vaste stop van 5% geven hetzelfde
+  beeld: hoog gemiddelde op de 14 munten door dezelfde paar trades, rond nul op de 65.
+- Kosten zijn op de dagkaart klein: 0,04 R per trade. Op 5m met een krappe stop
+  (0,5–1%) is dat 0,21 R.
+
+Conclusie: de retest op de dagband verliest niet, maar heeft geen aantoonbaar voordeel. De
+winst in de tabel is "longs laten lopen in de stijging van 2020–2021", niet de instap.
+
+### 2 en 6. Scherpe doorbraak op de dagkaart, instap op een lagere timeframe
+
+Scherpe doorbraak: de dagcandle sluit voorbij de band en sloot één of twee dagen eerder
+nog aan de andere kant. Hoofdversie `fc_two_step_touch_flip_sl2%`, 14 munten, 2020–2026.
+
+| Instap | Alle trades | ≤ 7 dagen na scherpe doorbraak, zelfde richting | Tegen de richting in |
+|---|---|---|---|
+| 5m | −0,05 R | −0,09 R (−0,13 tot −0,04; 3.783 trades) | −0,08 R |
+| 15m | −0,05 R | −0,05 R (−0,12 tot +0,02; 2.403) | −0,06 R |
+| 1h | +0,01 R | +0,02 R (−0,09 tot +0,14; 1.228) | −0,08 R |
+| 4h | +0,05 R | +0,28 R (0,00 tot +0,58; 415) | −0,12 R |
+
+Het 4h-cijfer rust op 44 trades van zes munten in 2025–2026 (+1,74 R); de andere twee
+datasets geven +0,10 R en +0,11 R met marges ruim over nul. Op 5m en 15m is instappen na
+een scherpe doorbraak slechter dan gemiddeld. Alleen in de richting van de dagband
+handelen (regel 6) geeft 5m −0,04 R, 15m −0,02 R, 1h +0,06 R, 4h +0,14 R, alle met nul in
+de marge; dat is de `trend_filter_1d` van hierboven. Instappen op 5m met een krappe stop
+(0,5–1%) verliest 0,20 R per trade: de kosten zijn daar 0,21 R.
+
+### 3. Zijwaarts op de dagkaart
+
+Vier maten op het moment van instap (aandeel dagsloten in de band over 20 dagen, aantal
+wissels van bandkant in 40 dagen, helling van de band over 10 dagen, rechtlijnigheid over
+20 dagen). Bij geen enkele maat is het zijwaartse derde deel duidelijk slechter. Met de
+vlakste band is de uitkomst zelfs het hoogst (+0,12 R tegen +0,07 R bij de steilste).
+
+### 4. Lokale toppen en bodems
+
+Top/bodem: hoogste/laagste van 5 dagen ervoor en erna (week: 3 weken), dus pas 5 dagen
+later bekend; geldig tot een dagslot erdoorheen. Eerste keer dat de prijs het niveau weer
+raakt. Stop 0,5 × dag-ATR (gemiddeld 3 tot 4%), vast doel 2R.
+
+| | 14 munten (3.952) | 65 andere (15.301) |
+|---|---|---|
+| Terugkaatsen: short op de top, long op de bodem | −0,21 R (−0,27 tot −0,15) | −0,16 R (−0,21 tot −0,10) |
+| Doorbreken: long door de top, short door de bodem | +0,15 R (+0,07 tot +0,22) | +0,07 R (0,00 tot +0,14) |
+
+- Terugkaatsen verliest in elk jaar, op beide groepen munten, long en short, met de
+  weektrend mee (−0,23 R) en ertegenin (−0,17 R). Op weektoppen/-bodems −0,22 R en −0,18 R.
+- Doorbreken is elk jaar behalve 2026 positief op de 14 munten (2020 +0,37 R … 2025
+  +0,19 R, 2026 −0,06 R) en elk jaar licht positief op de 65 (+0,02 tot +0,13 R), geteld
+  met één trade per munt, dag en richting. Dit is
+  hetzelfde verschijnsel als de dagstrategie hieronder (doorbraak van een oude top loopt
+  vaker door dan terug), en net zo bescheiden: op de 65 munten raakt de marge nul.
+- Het doorbreken is achteraf bedacht als spiegelbeeld van de regel; dat telt als een
+  nieuwe poging, geen bewijs.
+
+### 5. Gebroken weekzone
+
+Op de dagtrades houdt de automatische regel 1 van de 1.107 trades tegen (65 munten: 3 van
+5.468). De automatische zones liggen te zelden vlak boven een dagretest om de regel te
+kunnen beoordelen; een met de hand getekende zone is niet te testen zonder terugkijken.
+
+### Samengevat
+
+| Onderdeel | Uitkomst |
+|---|---|
+| Retest op de dagband | Rond nul sinds 2022; winst alleen uit een paar longs van 2020–2021 |
+| Scherpe doorbraak → lagere timeframe | Geen betrouwbaar effect; op 5m en 15m slechter |
+| Zijwaarts overslaan | Geen verschil |
+| Terugkaatsen op oude top/bodem | Verliest duidelijk (−0,16 tot −0,21 R) |
+| Doorbreken van oude top/bodem | Licht positief (+0,07 tot +0,15 R), niet bewezen |
+| Gebroken weekzone | Niet te beoordelen |
+
+```bash
+python scripts/fetch_binance_history.py --timeframes 15m --end 2026-12-05 --symbols <65 munten>
+python scripts/research/daily_band_strategy.py daily --out daily.csv        # 14 munten
+python scripts/research/daily_band_strategy.py --universe 65 daily          # 65 andere
+python scripts/research/daily_band_strategy.py chop --trades daily.csv --variant raw_band_t2
+python scripts/research/daily_band_strategy.py lower --tfs 5m --out lower5m.csv
+python scripts/research/daily_band_strategy.py sharp --trades lower5m.csv --variant "main_sl2%"
+python scripts/research/daily_band_strategy.py pivots --mode fade
+python scripts/research/daily_band_strategy.py --universe 65 pivots --mode break
+```
+
 ## Opnieuw draaien
 
 ```bash

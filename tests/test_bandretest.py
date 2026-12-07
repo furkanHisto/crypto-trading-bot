@@ -270,6 +270,28 @@ def test_min_retest_no_skips_the_first_retest_and_takes_the_second():
     assert stats["retests"] == 2  # the first retest is still counted, just not traded
 
 
+def test_daily_entry_timeframe_fills_at_daily_band_edge():
+    """Same path as the 15m tests, one close per day: the retest is traded on the daily band."""
+    closes = base_path() + [103.0]
+    rows = []
+    prev = closes[0]
+    for day, c in enumerate(closes):
+        for k in range(288):
+            o = prev if k == 0 else c
+            lo = 99.8 if (day == len(closes) - 1 and k == 100) else min(o, c)
+            rows.append({"open_time": (day * 288 + k) * FIVE_MIN_MS, "open": o,
+                         "high": max(o, c), "low": lo, "close": c, "volume": 1.0})
+        prev = c
+    sd = symbol_from_5m("TEST", pd.DataFrame(rows))
+    trades, _ = run_stream(sd, "1d", replace(PLAIN, sl_max_pct=0.10))
+    assert len(trades) == 1
+    t = trades[0]
+    j = len(closes) - 1
+    assert (t["tf"], t["dir"]) == ("1d", 1)
+    assert t["entry"] == pytest.approx(sd.tfs["1d"].upper[j - 1])
+    assert t["entry_ns"] == (j * 288 + 100) * FIVE_MIN_MS * 1_000_000
+
+
 def test_new_retest_needs_a_candle_that_does_not_touch():
     closes = base_path() + [103.0, 103.0]
     j = len(closes) - 1

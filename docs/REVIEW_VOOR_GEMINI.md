@@ -4,6 +4,7 @@ Dit document beschrijft stap voor stap wat de code doet en wat de tests hebben o
 zodat iemand anders (mens of AI) het kan nalopen op denkfouten en programmeerfouten. Het
 beschrijft de code zoals die nu is, niet zoals ze bedoeld was. De algoritmes staan in
 hoofdstuk 1 t/m 7, de resultaten in hoofdstuk 8, en waar ik zelf twijfel in hoofdstuk 9.
+Hoofdstuk 10 is later toegevoegd: de test van de tweede uitleg ("dagkaart eerst").
 
 Repository: `furkanHisto/crypto-trading-bot`, branch `claude/band-retest-strategy`.
 Alle cijfers zijn opnieuw te maken met de opdrachten in `docs/STRATEGIE.md`.
@@ -22,6 +23,7 @@ en (d) plekken waar de code afwijkt van deze beschrijving.
 | Controle van de dagstrategie | `scripts/research/verify_trend_breakout_binance.py` |
 | Test "zijwaarts overslaan" | `scripts/research/sideways_buckets.py` |
 | Blinde test | `scripts/research/blind_test.py` |
+| Dagkaart-eerst strategie (hoofdstuk 10) | `scripts/research/daily_band_strategy.py` |
 
 ## 1. Data
 
@@ -361,3 +363,59 @@ minst zijwaarts: 6 munten +0,16 / +0,02 / 0,00; 8 andere +0,09 / −0,14 / −0,
 15. **Losse analyses buiten de repo.** Het scoren van de keuzes zit in `blind_test.py`;
     de analyse van de kenmerken en het nabootsmodel zijn losse scripts die niet zijn
     ingecheckt.
+
+## 10. Dagkaart-eerst strategie (`strat_2.docx`), toegevoegd op 2026-12-07
+
+De eigenaar heeft een tweede uitleg geschreven met de dagkaart voorop. De resultaten
+staan volledig in `docs/STRATEGIE.md`, sectie "Dagkaart eerst". Hier staat wat de code doet.
+
+### 10.1 Wijziging in de simulator
+
+`run_stream` accepteert nu ook `"1d"` en `"5m"` als instap-timeframe. Voor `"1d"`: doelen
+zijn de weekband, dagtoppen/-bodems (geen 4h-toppen) en weekzones; de filter-timeframe en
+de meelopende helft gebruiken de weekband; de regel "gebroken zone" kijkt naar het laatste
+dagslot. Alles blijft op 5m-candles afgehandeld met de regels uit 3.2–3.5. Controle op
+vooruitkijken: ETH afgekapt op 2024-07-01 geeft 57 identieke trades.
+
+### 10.2 Retest op de dagband (`daily`)
+
+`Params(breakout_mode="close", sl_min_pct=0.02, sl_max_pct=0.10, htf_inside_filter=False,
+zone_touch=True, two_step=True)`. Daarnaast een "kale" reeks: zelfde instap, vaste stop
+(achter de band, 3% of 5%), vast doel (1R, 2R, 3R), geen break-even, geen filters.
+
+### 10.3 Scherpe doorbraak (`sharp`)
+
+Per dag: `s = +1` als slot > bovenrand, `−1` als slot < onderrand, anders 0. Scherp omhoog
+op dag `i` als `s[i] = +1` en `s[i−1] = −1` of `s[i−2] = −1` (omlaag gespiegeld). Bestaande
+trades van de hoofdversie (5m, 15m, 1h, 4h) worden achteraf gemerkt: instap binnen 3 of 7
+dagen na het slot van zo'n dag, en zelfde richting of niet. Er is geen nieuwe backtest met
+alleen deze trades gedraaid.
+
+### 10.4 Lokale toppen en bodems (`pivots`)
+
+`find_pivots` op 1d (5 candles links en rechts) en 1w (3). Een niveau geldt vanaf het slot
+van de bevestigende candle tot het slot van de eerste candle die erdoorheen sluit. Instap
+op de eerste 5m-candle die het niveau raakt. "fade": limietorder tegen de beweging in.
+"break": stoporder met de beweging mee (taker + slippage). Stop 0,5 of 1 × ATR14 van de
+laatst gesloten dag, vast doel 1R/2R/3R, stop vóór doel binnen één candle, geen doel op de
+vulcandle. Op de vulcandle telt de stop van "fade" zodra de candle hem raakt; bij "break"
+alleen als de candle erdoorheen sluit (de candle komt daar van de stopkant). Controle:
+winstkans fade + winstkans break + beide verliezen = 100% (41% + 56% + 3%).
+
+### 10.5 Zwakke punten van deze test
+
+16. **Stop, doel en positiegrootte staan niet in de uitleg.** Ze zijn door mij ingevuld. De
+    uitkomst van 10.2 hangt bijna geheel aan de meelopende helft achter de weekband.
+17. **De 65 controlemunten zijn op 15m-candles afgehandeld** (via `load_coarse`, die de
+    15m-candles op de plek van de 5m-candles zet). Uitstaptijden wijken daardoor tot 10
+    minuten af; funding over die minuten kan één betaling verschillen.
+18. **Toppen/bodems: overlappende trades.** Meerdere niveaus kunnen op hetzelfde moment
+    geraakt worden en tellen dan als aparte trades. Met één trade per munt, dag en richting
+    is de uitkomst vrijwel gelijk (doorbreken +0,14 R en +0,06 R).
+19. **"Doorbreken" is achteraf bedacht** als spiegelbeeld van de geteste regel, na het
+    zien van het verlies van "terugkaatsen". Stoporders op een bekend niveau kunnen in het
+    echt meer slippage krijgen dan de aangenomen 0,03%.
+20. **De scherpe-doorbraak-test is een sortering achteraf**, met vensters (3 en 7 dagen)
+    die ik zelf heb gekozen.
+21. **Dode perioden.** Twee van de 65 munten (CTK, CVC) hebben een lange vlakke periode in
+    de data; niveaus met een dag-ATR onder 0,5% van de prijs worden overgeslagen.

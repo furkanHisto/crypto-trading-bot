@@ -41,13 +41,19 @@ from src.bandretest.levels import (
 )
 from src.indicators.mwhalekiller import compute_mwhalekiller
 
-ENTRY_TFS = ("15m", "1h", "4h")
+ENTRY_TFS = ("15m", "1h", "4h")  # default set; "5m" and "1d" are also accepted by run_stream
 EXEC_TF = "5m"
-TARGET_TFS = {"15m": ("1h", "4h", "1d"), "1h": ("4h", "1d"), "4h": ("1d",)}
+TARGET_TFS = {
+    "5m": ("15m", "1h", "4h", "1d"),
+    "15m": ("1h", "4h", "1d"),
+    "1h": ("4h", "1d"),
+    "4h": ("1d",),
+    "1d": ("1w",),
+}
 _UNCONFIRMED = 3  # side marker: closed on the other side, no whole candle there yet
 _INSIDE = 2  # side marker: last close was inside the band (inside_close_voids)
-FILTER_TF = {"15m": "4h", "1h": "4h", "4h": "1d"}
-CONFLUENCE_TF = {"15m": "1h", "1h": "4h", "4h": "1d"}
+FILTER_TF = {"5m": "1h", "15m": "4h", "1h": "4h", "4h": "1d", "1d": "1w"}
+CONFLUENCE_TF = {"5m": "15m", "15m": "1h", "1h": "4h", "4h": "1d", "1d": "1w"}
 
 
 @dataclass(frozen=True)
@@ -322,7 +328,7 @@ def run_stream(
     # HTF lookups at each entry candle's open (= everything closed up to that moment).
     htf_idx = {
         h: _last_closed_idx(sd.tfs[h], e.open_ns).tolist()
-        for h in set(TARGET_TFS[tf]) | {FILTER_TF[tf], CONFLUENCE_TF[tf]}
+        for h in set(TARGET_TFS[tf]) | {FILTER_TF[tf], CONFLUENCE_TF[tf], "4h", "1d"}
     }
 
     if p.exit_policy == "structural":
@@ -387,7 +393,7 @@ def run_stream(
                 return None
 
         if p.zone_flip_filter and zlo.size:
-            if tf == "4h":
+            if tf in ("4h", "1d"):  # the last closed candle of the entry timeframe itself
                 ref = ec[j_dec - 1]
             else:
                 hi4 = htf_idx["4h"][j_dec]
@@ -408,7 +414,9 @@ def run_stream(
             edge = h.lower[hi] if d == 1 else h.upper[hi]
             if not np.isnan(edge) and (edge - fill) * d > 0 and (edge - fill) * d < best:
                 best, kind = (edge - fill) * d, f"band_{hname}"
-        for piv, name in ((piv4, "top_4h"), (piv1, "top_1d")):
+        # A daily entry looks at daily tops/bottoms only; 4h swings are too close for it.
+        pivots = ((piv1, "top_1d"),) if tf == "1d" else ((piv4, "top_4h"), (piv1, "top_1d"))
+        for piv, name in pivots:
             pr, is_high = piv.active(t_ns)
             sel = pr[is_high] if d == 1 else pr[~is_high]
             if sel.size:
