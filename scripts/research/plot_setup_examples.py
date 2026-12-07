@@ -211,7 +211,8 @@ def legend(fig, items: list[str]) -> None:
     lib = {
         "band": Patch(color=BAND, alpha=0.28, label="Band (EMA 34 / SMA 21) van de getoonde timeframe"),
         "dayband": Patch(color=MUTED, alpha=0.18, label="Band van de dagkaart (onder: ter vergelijking)"),
-        "break": Patch(color=BREAK, alpha=0.13, label="Doorbraakdag: dagcandle gaat in één keer door de band (≥ 1,5 ATR)"),
+        "break": Patch(color=BREAK, alpha=0.13, label="Doorbraakdag: grote dagcandle gaat in één keer door de band"),
+        "break_any": Patch(color=BREAK, alpha=0.13, label="Doorbraakdag: dagcandle sluit aan de andere kant van de band"),
         "zone": Patch(color=ZONE, alpha=0.22, label="Weekzone (steun/weerstand uit de weekkaart)"),
         "level": Line2D([], [], color=BREAK, linewidth=1.6, label="Niveau van de lokale top of bodem"),
         "entry": Line2D([], [], marker="^", color=INK, linestyle="", markersize=9, label="Instap (▲ long, ▼ short)"),
@@ -341,7 +342,7 @@ def fig_swing(sd: SymbolData, ctx, fade: pd.Series, brk: pd.Series, out: Path, n
     a1.set_xlim(x[0] - DAY, x[-1] + DAY)
     time_axis(a1, x[0], x[-1])
     style(a1, f"Lokale {word} op de dagkaart van {sd.symbol} (Binance-perp): de lijn is het niveau, "
-              "vanaf de bevestiging wacht de bot op de eerste terugkeer")
+              "de proef hieronder wacht\nop de eerste terugkeer. LET OP: dit is een TEST, geen trade van jouw strategie")
 
     za, zb = zoom_range(entry_t, exit_t, None, before_h=30, max_h=110)
     idx = window(e, za, zb)
@@ -352,7 +353,7 @@ def fig_swing(sd: SymbolData, ctx, fade: pd.Series, brk: pd.Series, out: Path, n
     limits(a2, e, idx, extra)
     a2.set_xlim(za - HOUR, last + HOUR)
     time_axis(a2, za, zb)
-    style(a2, f"Ingezoomd op 15 minuten: instap tegen de beweging in op het niveau "
+    style(a2, f"TEST op 15 minuten (de bot handelt dit niet): instap tegen de beweging in op het niveau "
               f"({'short op de top' if is_high else 'long op de bodem'}), stop 0,5 ATR, doel 2R",
           trade_info(t, False) + f"\nMeegaan met de doorbraak op hetzelfde moment gaf "
           f"{nl(float(brk['r_t2']), 1)} R")
@@ -395,14 +396,14 @@ def fig_zone(sd: SymbolData, tf: str, t: dict, zone: tuple[float, float], out: P
 def main() -> None:
     out = Path(sys.argv[1])
     out.mkdir(parents=True, exist_ok=True)
-    for old in out.glob("*.png"):
+    for old in out.glob("[abcd]*_*.png"):  # only this script's own figures
         old.unlink()
     for symbol in ("BTCUSDT", "ETHUSDT"):
         coin = symbol[:3]
         print(symbol)
         sd = load_symbol("data/binance", symbol)
         ctx = day_ctx(sd.tfs["1d"])
-        gate = build_gates(sd, ctx, "5m")["intra_hv"]
+        gate = build_gates(sd, ctx, "5m")["intra_big"]
         low = trades_frame(run_stream(sd, "5m", M, gate=gate, record=True)[0])
 
         def first_after(day: str, low: pd.DataFrame = low) -> dict:

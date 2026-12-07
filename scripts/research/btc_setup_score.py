@@ -44,13 +44,19 @@ from src.bandretest.engine import (
     run_stream,
     trades_frame,
 )
-from src.bandretest.levels import PivotSet, find_pivots, find_swings
+from src.bandretest.levels import PivotSet, find_pivots, find_swings, wilder_atr
 from src.indicators.mwhalekiller import ta_ema_pine, ta_sma_pine
 
 DATA_DIR = "data/binance"
 DAY_NS = 86_400_000_000_000
 WINDOW_DAYS = 5  # how long after a one-candle break the lower timeframes may enter
 VOL_MULT = 1.5  # "high volatility": true range of the break candle >= this many ATR(14)
+# A "really big" break candle (rule added after the user judged the 1.5 ATR days too small):
+# the body is at least as large as the top 5% of daily bodies of the past year AND at least
+# 1.5 times the 14-day ATR. Both limits are known before the day starts.
+BIG_QUANTILE = 0.95
+BIG_LOOKBACK = 365
+BIG_ATR = 1.5
 LOWER_TFS = ("5m", "15m", "1h")
 
 # Lower timeframes: the version checked out-of-sample (fixed 2% stop, exit in two steps).
@@ -79,12 +85,7 @@ CRITERIA = {
 
 def atr14(t: TFData) -> np.ndarray:
     """Wilder ATR(14); value ``i`` uses candles up to and including ``i``."""
-    pc = np.roll(t.c, 1)
-    tr = np.maximum(t.h - t.l, np.maximum(np.abs(t.h - pc), np.abs(t.l - pc))).copy()
-    tr[0] = t.h[0] - t.l[0]
-    out = pd.Series(tr).ewm(alpha=1 / 14, adjust=False).mean().to_numpy().copy()
-    out[:14] = np.nan
-    return out
+    return wilder_atr(t.h, t.l, t.c, 14)
 
 
 @dataclass
@@ -96,6 +97,8 @@ class DayCtx:
     sharp: np.ndarray  # +1/-1: closed beyond the band, the candle before on the other side
     last_sharp: np.ndarray  # index of the latest one-candle break up to this candle, -1 if none
     tr_atr: np.ndarray  # true range of the candle / ATR(14) of the candle before
+    big: np.ndarray  # the candle's body reached ``big_move`` of the day before
+    big_move: np.ndarray  # price move that makes the NEXT day's candle "really big"
     atr: np.ndarray
     flips40: np.ndarray  # band side changes in the last 40 days
     ema: np.ndarray
@@ -115,6 +118,11 @@ def day_ctx(day: TFData) -> DayCtx:
     tr = np.maximum(day.h - day.l, np.maximum(np.abs(day.h - pc), np.abs(day.l - pc)))
     tr_atr = tr / np.roll(atr, 1)
     tr_atr[:15] = np.nan
+    body = np.abs(day.c - day.o)
+    q = (pd.Series(body / day.o).rolling(BIG_LOOKBACK, min_periods=120).quantile(BIG_QUANTILE)).to_numpy()
+    big_move = np.maximum(q * day.c, BIG_ATR * atr)  # NaN during warm-up: never big
+    big = body >= np.roll(big_move, 1)
+    big[0] = False
     side = pd.Series(day.side)
     flips40 = (side != side.shift()).rolling(40).sum().to_numpy()
     return DayCtx(
@@ -123,6 +131,8 @@ def day_ctx(day: TFData) -> DayCtx:
         sharp=sharp,
         last_sharp=last_sharp,
         tr_atr=tr_atr,
+        big=big,
+        big_move=big_move,
         atr=atr,
         flips40=flips40,
         ema=ta_ema_pine(c, 34).to_numpy(),
@@ -140,6 +150,9 @@ def build_gates(sd: SymbolData, ctx: DayCtx, tf: str) -> dict[str, np.ndarray]:
                  daily band (yesterday closed on the other side).
     intra_hv   : close_hv, plus the break day from the first 5m close beyond the live band
                  at which the day's range so far is >= VOL_MULT ATR.
+    close_big  : close_any, only when the break candle was "really big" (see BIG_QUANTILE).
+    intra_big  : close_big, plus the break day from the first 5m close beyond the live band
+                 at which the move since yesterday's close is already that big.
     """
     day, x, e = sd.tfs["1d"], sd.tfs["5m"], sd.tfs[tf]
     t = e.open_ns
@@ -151,6 +164,7 @@ def build_gates(sd: SymbolData, ctx: DayCtx, tf: str) -> dict[str, np.ndarray]:
     recent = (li >= 0) & (ls >= 0) & (t - day.close_ns[lsc] < WINDOW_DAYS * DAY_NS)
     close_any = np.where(recent & (ctx.side[lic] == d_sharp), d_sharp, 0)
     close_hv = np.where(ctx.tr_atr[lsc] >= VOL_MULT, close_any, 0)
+    close_big = np.where(ctx.big[lsc], close_any, 0)
 
     # Live daily band on every 5m close: yesterday's EMA/SMA updated with the current price.
     xl = np.searchsorted(day.close_ns, x.open_ns, side="right") - 1
@@ -169,6 +183,8 @@ def build_gates(sd: SymbolData, ctx: DayCtx, tf: str) -> dict[str, np.ndarray]:
     big = (run_hi - run_lo) >= VOL_MULT * ctx.atr[xlc]
     open_any = pd.Series(through).groupby(g).cummax().to_numpy()
     open_hv = pd.Series(through & big).groupby(g).cummax().to_numpy()
+    moved = (p - prev_c) * -prev >= ctx.big_move[xlc]  # NaN limit -> False
+    open_big = pd.Series(through & moved).groupby(g).cummax().to_numpy()
 
     q = np.searchsorted(x.close_ns, t, side="right") - 1  # last 5m candle closed at the open
     qc = np.clip(q, 0, None)
@@ -176,11 +192,14 @@ def build_gates(sd: SymbolData, ctx: DayCtx, tf: str) -> dict[str, np.ndarray]:
     d_day = -ctx.raw[lic]
     intra_any = np.where(same_day & open_any[qc], d_day, 0)
     intra_hv = np.where(same_day & open_hv[qc], d_day, 0)
+    intra_big = np.where(same_day & open_big[qc], d_day, 0)
     return {
         "close_any": close_any,
         "close_hv": close_hv,
         "intra_any": np.where(intra_any != 0, intra_any, close_any),
         "intra_hv": np.where(intra_hv != 0, intra_hv, close_hv),
+        "close_big": close_big,
+        "intra_big": np.where(intra_big != 0, intra_big, close_big),
     }
 
 

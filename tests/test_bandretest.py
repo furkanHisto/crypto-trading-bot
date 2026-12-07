@@ -476,3 +476,17 @@ def test_structural_exit_takes_half_at_partial_and_stop_never_loosens():
     levels = [a for _, a, _ in t["stops"]]
     assert levels == sorted(levels)  # long: the stop only ever moves up
     assert t["r_gross"] > 1.0
+
+
+def test_target_levels_day_and_swing_only_use_daily_tops_and_bottoms_as_target():
+    rng = np.random.default_rng(7)
+    closes = (100.0 * np.exp(np.cumsum(rng.normal(0.0, 0.004, 96 * 60)))).tolist()  # 60 days
+    sd = symbol_from_5m("TEST", make_5m(closes))
+    kinds_all = {t["target_kind"] for t in run_stream(sd, "15m", PLAIN)[0]}
+    kinds_day = {t["target_kind"] for t in run_stream(sd, "15m", replace(PLAIN, target_levels="day"))[0]}
+    assert kinds_all - {"top_1d", ""}  # normally bands and 4h swings are targets too
+    assert "top_1d" in kinds_day
+    assert kinds_day <= {"top_1d", ""}
+    kinds_swing = {t["target_kind"] for t in run_stream(sd, "15m", replace(PLAIN, target_levels="swing"))[0]}
+    assert "swing_1d" in kinds_swing
+    assert kinds_swing <= {"swing_1d", ""}

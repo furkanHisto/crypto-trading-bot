@@ -856,6 +856,101 @@ van de instap-timeframe (`runner_trail="tight"`).
   raakt nul en bij de 12 andere munten is het +0,02 R. Geen bewijs, wel de beste kandidaat
   voor een papieren test.
 
+## Handelt de bot wel zoals bedoeld? Filters, doelen en "echt grote" doorbraak (getest op 2026-12-07)
+
+Aanleiding: bij het voorbeeld van de BTC-top van 82.829 (21 sep 2026) stond een short
+getekend. Dat was een **testtrade** (tegen een dagtop in handelen), geen trade van de
+strategie; de grafieken `c_…` zeggen dat nu ook in de titel. De vraag erachter is wel
+terecht: waarom nam de bot daarvóór geen long met die weerstand als doel?
+
+### Wat de bot in dat geval deed
+
+* Ma 17 aug 2026: dagcandle sluit boven de band (doorbraak omhoog).
+* Wo 9 sep 2026: eerste keer terug op de dagband (77.972). De bot wilde long, maar sloeg de
+  trade over: de dichtste weekzone begon al op 78.914, dus het doel lag veel dichterbij dan
+  de stop (74.170).
+* De bot telde op dat moment **12 weekzones tussen 60.000 en 100.000**, gemiddeld om de 3%.
+  Daardoor ligt er bijna altijd een "weerstand" vlak boven de instap.
+* Op 4h, 1h, 15m en 5m nam de bot op 5–6 sep wel longs (doel dagtop 81.500); alle vier
+  raakten op 8 sep de stop van 2%.
+
+Grafiek: `docs/voorbeelden/f_BTC_retest_9-sep-2026_weekzones_vs_dagtop.png`.
+
+### Hoeveel retests weigert de bot, en waarom
+
+BTC + ETH, aantal retests dat de strategie zag en wat ermee gebeurde:
+
+| | retests | trade | weekzone te dichtbij | doel < 1R | prijs in hogere band | al in een trade |
+|---|---|---|---|---|---|---|
+| 5m | 92.269 | 2.910 | 11.800 | 18.686 | 8.517 | 48.065 |
+| 15m | 29.273 | 1.677 | 3.886 | 6.180 | 2.631 | 14.078 |
+| 1h | 6.508 | 853 | 1.018 | 1.556 | 1.054 | 1.826 |
+| 4h | 1.651 | 461 | 278 | 227 | 201 | 433 |
+| 1d | 579 | 176 | 86 | 46 | 0 | 187 |
+
+### Dezelfde strategie met de filters eraf en met een ander doel
+
+Gemiddeld resultaat per trade in R (`scripts/research/filter_check.py`):
+
+* **zone_doel**: een weekzone vlak voor de instap blokkeert niet meer, ze is alleen doel;
+* **geen_filter**: daarbovenop mag het doel dichterbij dan 1R liggen en mag de prijs in de
+  band van de hogere timeframe staan;
+* **swing_doel**: geen zone-filter, en het doel is alleen de dichtste *grote* top of bodem
+  van de dagkaart (een top waar de prijs minstens 2 dag-ATR van is weggelopen;
+  `target_levels="swing"`). Ligt die dichterbij dan 1R, dan geen trade.
+
+| BTC + ETH | nu | zone_doel | geen_filter | swing_doel |
+|---|---|---|---|---|
+| 5m | −0,06 | −0,06 | −0,05 | −0,05 |
+| 15m | −0,03 | −0,02 | −0,05 | −0,02 |
+| 1h | −0,03 | −0,04 | −0,04 | +0,02 |
+| 4h | −0,02 | +0,05 | +0,06 | +0,11 |
+| 1d | +0,44 | +0,38 | +0,34 | **+0,94** |
+
+| 12 andere munten | nu | zone_doel | geen_filter | swing_doel |
+|---|---|---|---|---|
+| 5m | −0,05 | −0,05 | −0,05 | −0,05 |
+| 15m | −0,05 | −0,06 | −0,05 | −0,06 |
+| 1h | +0,02 | +0,01 | −0,02 | −0,01 |
+| 4h | +0,07 | +0,06 | +0,08 | +0,06 |
+| 1d | +0,54 | +0,55 | +0,44 | +0,54 |
+
+* De filters hielden op 5m, 15m en 1h geen winst tegen: ook zonder filters blijft het rond
+  of onder nul. De trades die de bot weigerde, verliezen daar gemiddeld ook.
+* Op de dagkaart helpt het grote-dagtop-doel bij BTC + ETH (173 trades, 95%-marge +0,14 tot
+  +2,12 R) en verandert het bij de andere munten niets aan het gemiddelde. Over alle 14
+  munten sinds 2023: +0,05 R (nu) tegen +0,29 R (marge +0,01 tot +0,61).
+* Het winstpercentage is laag (21–24%); de winst komt nog steeds uit weinig grote trades
+  (de 5 beste zijn 630 van de 987 R).
+
+### "Echt grote" doorbraak
+
+De oude regel (dagbereik ≥ 1,5 ATR) liet ook kleine candles in een rustige markt toe:
+46 dagen bij BTC. Nieuwe regel (`BIG_QUANTILE`, `BIG_ATR` in `btc_setup_score.py`): de candle
+gaat in één keer door de band, hoort bij de 5% grootste dagcandles van het afgelopen jaar én
+is minstens 1,5 keer een normale dag. Bij BTC blijven 16 dagen over (o.a. 1 okt 2021 en
+28 feb 2022), bij ETH 10. Overzicht: `docs/voorbeelden/e_BTC_grote_dagdoorbraken.png` en
+`e_ETH_…`.
+
+Instap op de retest in de richting van de doorbraak, op de doorbraakdag en de vijf dagen
+erna (`scripts/research/big_break.py`), gemiddeld per trade in R:
+
+| | oud, uitstap nu | oud, vast 2R | groot, uitstap nu | groot, vast 2R |
+|---|---|---|---|---|
+| BTC 5m | +0,15 (67) | +0,33 (77) | +0,33 (34) | **+0,73 (39)** |
+| BTC + ETH 5m | +0,06 (168) | +0,21 (192) | +0,21 (66) | **+0,52 (81)** |
+| BTC + ETH 15m | +0,04 (126) | +0,23 (144) | +0,30 (47) | +0,56 (60) |
+| 12 andere 5m | −0,01 (1.253) | +0,02 (1.401) | −0,06 (512) | +0,04 (556) |
+| 12 andere 15m | 0,00 (739) | −0,02 (823) | −0,10 (278) | 0,00 (296) |
+
+(tussen haakjes het aantal trades)
+
+* BTC + ETH, 5m, groot, vast 2R: 95%-marge +0,28 tot +0,77 R; 2020–22 +0,59 R, sinds 2023
+  +0,41 R (marge −0,01 tot +0,83). Bij BTC 11 van de 12 gebeurtenissen met trades positief,
+  bij ETH 6 van de 9.
+* Het zijn weinig gebeurtenissen (BTC 16, ETH 10 in zeven jaar) en bij de 12 andere munten
+  is er niets te zien. Dit is de sterkste kandidaat tot nu toe, geen bewijs.
+
 ## Opnieuw draaien
 
 ```bash

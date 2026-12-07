@@ -501,3 +501,26 @@ Zwakke punten:
 32. Het beste cijfer (5m na dagdoorbraak, vast 2 R, BTC + ETH: +0,21 R) is gekozen uit
     5 varianten × 6 opzetten en komt bij de 12 andere munten niet terug (+0,02 R).
 
+## 14. Filters, doelniveaus en "echt grote" doorbraak (toegevoegd op 2026-12-07)
+
+Code: `scripts/research/filter_check.py`, `scripts/research/big_break.py`; uitkomsten in
+`docs/STRATEGIE.md`, hoofdstuk "Handelt de bot wel zoals bedoeld?".
+
+Nieuw in de simulator: `target_levels` ("all" = zoals het was; "day" = alleen onverbroken
+toppen/bodems van de dagkaart; "swing" = alleen zigzag-toppen/bodems van de dagkaart met
+`swing_atr_k` ATR, via `find_swings`) en `wilder_atr` in `levels.py`. Bestaande varianten
+geven exact dezelfde trades. Nieuw in `btc_setup_score.py`: `DayCtx.big` / `big_move` en de
+poorten `close_big` / `intra_big` (grens = max van het 95e percentiel van de dagbody's van
+de laatste 365 dagen en 1,5 × ATR14, beide bekend vóór de dag begint).
+
+Zwakke punten:
+
+33. Zesde testronde op dezelfde data. `swing_doel` en de "grote doorbraak" zijn bedacht na
+    het bekijken van één voorbeeld (BTC, sep 2026) en twee foto's van de gebruiker; de
+    drempels 5% en 1,5 ATR zijn zo gekozen dat die twee foto's erin vallen.
+34. "Grote doorbraak": BTC 16 en ETH 10 gebeurtenissen in zeven jaar; meerdere trades per
+    gebeurtenis hangen samen. Bij 12 andere munten is het effect nul.
+35. De automatische weekzones liggen erg dicht op elkaar (BTC: 12 zones tussen 60.000 en
+    100.000 op 9 sep 2026). Dat is waarschijnlijk meer dan een mens zou tekenen; de
+    zone-filter en het "dichtste doel" hangen daar sterk van af.
+36. `swing_doel` op 1d: winstpercentage 21–24%, de 5 beste trades zijn 630 van de 987 R.

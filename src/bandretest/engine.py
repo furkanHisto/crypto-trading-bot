@@ -36,8 +36,10 @@ from src.bandretest.levels import (
     ZoneSet,
     concat_zones,
     find_pivots,
+    find_swings,
     weekly_touch_zones,
     weekly_zones,
+    wilder_atr,
 )
 from src.indicators.mwhalekiller import compute_mwhalekiller
 
@@ -150,6 +152,13 @@ class Params:
     zone_touch_min_gap: int = 4
     zone_touch_max_pair_age: int = 52
     zone_touch_life: int = 26
+    # Which obstacles can be the take-profit target. "all": the nearest of the higher-timeframe
+    # bands, the 4h and 1d tops/bottoms and the weekly zones. "day": only the unbroken tops and
+    # bottoms of the daily chart (``pivot_1d`` candles on each side); bands, 4h swings and
+    # weekly zones are ignored as targets. "swing": only the big daily tops and bottoms, the
+    # ones price moved at least ``swing_atr_k`` daily ATRs away from (see ``find_swings``).
+    target_levels: str = "all"
+    swing_atr_k: float = 2.0
     confirm_max_bars: int = 3  # close mode: bars allowed between touch and confirming close
     # Local top/bottom detection (bars on each side)
     pivot_4h: int = 10
@@ -299,6 +308,15 @@ def _levels(sd: SymbolData, p: Params) -> tuple[PivotSet, PivotSet, ZoneSet]:
     return sd._levels[key]
 
 
+def _day_swings(sd: SymbolData, p: Params) -> PivotSet:
+    key = ("swing_1d", p.swing_atr_k)
+    if key not in sd._levels:
+        d1 = sd.tfs["1d"]
+        atr = wilder_atr(d1.h, d1.l, d1.c, 14)
+        sd._levels[key] = find_swings(d1.h, d1.l, d1.c, d1.close_ns, atr, p.swing_atr_k)
+    return sd._levels[key]
+
+
 def _last_closed_idx(htf: TFData, t_ns: np.ndarray) -> np.ndarray:
     """Index of the last HTF candle closed at or before each ``t_ns`` (-1 if none)."""
     return np.searchsorted(htf.close_ns, t_ns, side="right") - 1
@@ -323,6 +341,7 @@ def run_stream(
     x = sd.tfs[EXEC_TF]
     n = len(e.c)
     piv4, piv1, wzones = _levels(sd, p)
+    swing1 = _day_swings(sd, p) if p.target_levels == "swing" else None
 
     # Python lists are much faster than NumPy scalars inside the bar loops.
     eh, el, ec = e.h.tolist(), e.l.tolist(), e.c.tolist()
@@ -418,7 +437,8 @@ def run_stream(
 
         # Nearest obstacle in the trade direction.
         best, kind = np.inf, ""
-        for hname in TARGET_TFS[tf]:
+        day_only = p.target_levels != "all"
+        for hname in () if day_only else TARGET_TFS[tf]:
             hi = htf_idx[hname][j_dec]
             if hi < 0:
                 continue
@@ -427,7 +447,12 @@ def run_stream(
             if not np.isnan(edge) and (edge - fill) * d > 0 and (edge - fill) * d < best:
                 best, kind = (edge - fill) * d, f"band_{hname}"
         # A daily entry looks at daily tops/bottoms only; 4h swings are too close for it.
-        pivots = ((piv1, "top_1d"),) if tf == "1d" else ((piv4, "top_4h"), (piv1, "top_1d"))
+        if swing1 is not None:
+            pivots = ((swing1, "swing_1d"),)
+        elif tf == "1d" or day_only:
+            pivots = ((piv1, "top_1d"),)
+        else:
+            pivots = ((piv4, "top_4h"), (piv1, "top_1d"))
         for piv, name in pivots:
             pr, is_high = piv.active(t_ns)
             sel = pr[is_high] if d == 1 else pr[~is_high]
@@ -436,7 +461,7 @@ def run_stream(
                 dd = dd[dd > 0]
                 if dd.size and dd.min() < best:
                     best, kind = float(dd.min()), name
-        if zlo.size:
+        if zlo.size and not day_only:
             edge = zlo if d == 1 else zhi
             dd = (edge - fill) * d
             dd = dd[dd > 0]

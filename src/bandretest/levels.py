@@ -106,6 +106,20 @@ def find_pivots(
     )
 
 
+def wilder_atr(high: np.ndarray, low: np.ndarray, close: np.ndarray, period: int = 14) -> np.ndarray:
+    """Wilder ATR; value ``i`` uses candles up to and including ``i`` (NaN during warm-up)."""
+    pc = np.roll(close, 1)
+    tr = np.maximum(high - low, np.maximum(np.abs(high - pc), np.abs(low - pc))).copy()
+    tr[0] = high[0] - low[0]
+    out = np.empty(len(tr), dtype=np.float64)
+    acc = tr[0]
+    for i, x in enumerate(tr):
+        acc = x if i == 0 else acc + (x - acc) / period
+        out[i] = acc
+    out[:period] = np.nan
+    return out
+
+
 def find_swings(
     high: np.ndarray,
     low: np.ndarray,
