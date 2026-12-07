@@ -74,6 +74,55 @@ def test_retest_long_fills_at_band_edge_of_last_closed_candle():
     assert t["sl"] == pytest.approx(expected_sl)
 
 
+CLOSE_STRICT = replace(PLAIN, entry_mode="close", confirm_max_bars=0)
+INSIDE_CLOSE = 99.8  # a close at this price lands inside the band right after base_path()
+
+
+def test_close_strict_enters_at_next_open_after_wick_that_closes_outside():
+    closes = base_path() + [103.0, 103.0]
+    j = len(closes) - 2  # wicks into the band, closes back above it
+    sd, trades, _ = run(closes, {j: {"low": 99.0}}, CLOSE_STRICT)
+    assert len(trades) == 1
+    assert trades[0]["entry"] == pytest.approx(103.0)
+    assert trades[0]["entry_ns"] == sd.tfs["15m"].open_ns[j + 1]
+
+
+def test_close_strict_skips_candle_that_closes_inside_band():
+    closes = base_path() + [INSIDE_CLOSE, 103.0, 103.0]
+    j = len(closes) - 3
+    sd, trades, _ = run(closes, params=CLOSE_STRICT)
+    e = sd.tfs["15m"]
+    assert e.lower[j] <= INSIDE_CLOSE <= e.upper[j]
+    assert trades == []
+    _, touch_trades, _ = run(closes)  # the touch bot does take it
+    assert len(touch_trades) == 1
+
+
+def test_inside_close_voids_setup_and_next_close_outside_is_new_breakout():
+    closes = base_path() + [INSIDE_CLOSE, 103.0, 103.0, 103.0]
+    j = len(closes) - 4
+    wicks = {j: {"low": 99.0}, j + 3: {"low": 99.0}}  # first trade is stopped at once
+    _, plain, _ = run(closes, wicks)
+    _, void, _ = run(closes, wicks, replace(PLAIN, inside_close_voids=True))
+    assert [t["retest_no"] for t in plain] == [1, 2]
+    assert [t["retest_no"] for t in void] == [1, 1]  # count restarts after the new breakout
+
+
+def test_close_in_band_ignores_wick_and_enters_after_close_inside():
+    close_in = replace(PLAIN, entry_mode="close_in")
+    closes = base_path() + [103.0, 103.0, 103.0]
+    _, trades, _ = run(closes, {len(closes) - 3: {"low": 99.0}}, close_in)
+    assert trades == []
+
+    closes = base_path() + [INSIDE_CLOSE, 103.0]
+    j = len(closes) - 2
+    sd, trades, _ = run(closes, params=close_in)
+    assert len(trades) == 1
+    assert trades[0]["dir"] == 1
+    assert trades[0]["entry"] == pytest.approx(INSIDE_CLOSE)
+    assert trades[0]["entry_ns"] == sd.tfs["15m"].open_ns[j + 1]
+
+
 def test_stop_never_further_than_one_percent():
     # A violent swing makes the band several percent wide.
     closes = [100.0] * 40 + [80.0] * 8 + [130.0] * 4 + [130.0]

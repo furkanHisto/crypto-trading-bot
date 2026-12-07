@@ -66,6 +66,37 @@ Gemiddelde R per trade na kosten. De twee plusjes op 4h (+0,01 R) vallen binnen 
 toevalsmarge en zijn geen bewijs van winst. Leverage verandert deze cijfers niet: die
 bepaalt alleen hoeveel marge een positie vraagt.
 
+## Regels op de slotkoers van de candle (2020–2024)
+
+Vier manieren om "candle sluit in de band = geen trade" en "retest pas tellen bij de
+slotkoers" toe te passen:
+
+- **close_strict**: de candle raakt de band en sluit er weer buiten (aan de kant van de
+  doorbraak); instap op de slotkoers. Sluit hij in de band, dan geen trade.
+- **close_strict_void**: zelfde, en een slot in de band beëindigt de setup; het
+  eerstvolgende slot buiten de band telt als nieuwe doorbraak.
+- **touch_void**: instap bij aanraking zoals de basis, maar een slot in de band beëindigt
+  de setup.
+- **close_in_band**: alleen een candle die ín de band sluit telt als retest (een wick
+  niet); instap op de slotkoers.
+
+| Variant | 15m | 1h | 4h |
+|---|---|---|---|
+| basis (aanraking) | −0,44 | −0,29 | −0,23 |
+| close_strict | −0,50 | −0,30 | −0,22 |
+| close_strict_void | −0,47 | −0,29 | −0,21 |
+| touch_void | −0,42 | −0,27 | −0,21 |
+| close_in_band | −0,82 | −0,57 | −0,39 |
+| basis, stop 2% | −0,04 | −0,02 | −0,03 |
+| close_strict, stop 2% | −0,08 | −0,07 | −0,04 |
+| close_strict_void, stop 2% | −0,08 | −0,09 | −0,05 |
+| touch_void, stop 2% | −0,04 | −0,04 | −0,05 |
+| close_in_band, stop 2% | −0,08 | −0,10 | −0,04 |
+
+Gemiddelde R per trade na kosten. Vóór kosten blijft elke variant rond nul (0,00 tot
++0,04 R). Instappen op de slotkoers is een marktorder en kost daardoor meer dan de
+limietorder bij aanraking.
+
 ## Opnieuw draaien
 
 ```bash

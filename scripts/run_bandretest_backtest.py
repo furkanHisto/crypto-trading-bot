@@ -48,6 +48,23 @@ VARIANTS: dict[str, Params] = {
     "clean_break_24": replace(BASE, min_bars_prev_side=24),
     "clean_break_12_sl2%": replace(BASE, min_bars_prev_side=12, sl_min_pct=0.02, sl_max_pct=0.02),
     "clean_break_24_sl2%": replace(BASE, min_bars_prev_side=24, sl_min_pct=0.02, sl_max_pct=0.02),
+    # Candle-close rules. "strict" = the candle that touches the band must itself close
+    # outside it on the breakout side; a close inside the band means no trade.
+    "close_strict": replace(BASE, entry_mode="close", confirm_max_bars=0),
+    "close_strict_sl2%": replace(
+        BASE, entry_mode="close", confirm_max_bars=0, sl_min_pct=0.02, sl_max_pct=0.02
+    ),
+    "close_strict_void": replace(
+        BASE, entry_mode="close", confirm_max_bars=0, inside_close_voids=True
+    ),
+    "close_strict_void_sl2%": replace(
+        BASE, entry_mode="close", confirm_max_bars=0, inside_close_voids=True,
+        sl_min_pct=0.02, sl_max_pct=0.02,
+    ),
+    "touch_void": replace(BASE, inside_close_voids=True),
+    "touch_void_sl2%": replace(BASE, inside_close_voids=True, sl_min_pct=0.02, sl_max_pct=0.02),
+    "close_in_band": replace(BASE, entry_mode="close_in"),
+    "close_in_band_sl2%": replace(BASE, entry_mode="close_in", sl_min_pct=0.02, sl_max_pct=0.02),
     # Wider stops: fixed distance from the entry (entry is at the band edge).
     "sl_fixed_1%": replace(BASE, sl_min_pct=0.01, sl_max_pct=0.01),
     "sl_fixed_2%": replace(BASE, sl_min_pct=0.02, sl_max_pct=0.02),

@@ -37,13 +37,20 @@ from src.indicators.mwhalekiller import compute_mwhalekiller
 ENTRY_TFS = ("15m", "1h", "4h")
 EXEC_TF = "5m"
 TARGET_TFS = {"15m": ("1h", "4h", "1d"), "1h": ("4h", "1d"), "4h": ("1d",)}
+_INSIDE = 2  # side marker: last close was inside the band (inside_close_voids)
 FILTER_TF = {"15m": "4h", "1h": "4h", "4h": "1d"}
 CONFLUENCE_TF = {"15m": "1h", "1h": "4h", "4h": "1d"}
 
 
 @dataclass(frozen=True)
 class Params:
-    entry_mode: str = "touch"  # "touch" (limit at the band) | "close" (after confirming close)
+    # "touch": limit order at the band edge, filled the moment price touches it.
+    # "close": a candle touches the band, then a candle closes outside it on the breakout
+    #          side within ``confirm_max_bars`` candles (0 = the touching candle itself);
+    #          market entry at the open of the next candle.
+    # "close_in": only a candle that CLOSES inside the band counts as a retest (a wick alone
+    #          does not); market entry at the open of the next candle.
+    entry_mode: str = "touch"
     sl_buffer_pct: float = 0.001  # stop this far beyond the far side of the band
     sl_max_pct: float = 0.01  # stop never further than this from entry
     sl_min_pct: float = 0.0  # stop never closer than this to entry (0 = off)
@@ -55,6 +62,9 @@ class Params:
     # Chop guard: a breakout only counts if price had been on the other side of the band
     # for at least this many candles since the previous breakout (0 = off).
     min_bars_prev_side: int = 0
+    # True: a candle that closes inside the band ends the setup. The next candle that closes
+    # outside the band, on either side, then counts as a new breakout.
+    inside_close_voids: bool = False
     min_rr: float = 1.0  # skip when target is closer than this many R (0 = off)
     tp_mode: str = "full"  # "full" | "half_trail"
     be_trigger_r: float = 1.0
@@ -444,7 +454,7 @@ def run_stream(
         if setup_dir != 0 and (j - setup_last) > p.retest_window:
             setup_dir, pending = 0, False
 
-        if setup_dir != 0:
+        if setup_dir != 0 and p.entry_mode != "close_in":
             d = setup_dir
             lim = up_prev if d == 1 else lo_prev
             touched = el[j] <= lim if d == 1 else eh[j] >= lim
@@ -495,6 +505,33 @@ def run_stream(
                 pending = False
 
         s = 1 if cj > upj else (-1 if cj < loj else 0)
+
+        if setup_dir != 0 and p.entry_mode == "close_in":
+            d = setup_dir
+            if s == 0:
+                if armed:
+                    armed = False
+                    retests += 1
+                    setup_last = j
+                    stats["retests"] += 1
+                    if (p.max_retests == 0 or retests <= p.max_retests) and (
+                        j + 1 < n and s5[j + 1] < e5[j + 1]
+                    ):
+                        q0 = s5[j + 1]
+                        if x_open_ns[q0] < busy_until:
+                            stats["skip_busy"] += 1
+                        else:
+                            far = loj if d == 1 else upj
+                            ex = open_trade(j + 1, q0, d, xo[q0], far, j + 1, retests, False)
+                            if ex is not None:
+                                busy_until = ex
+            elif s == d:
+                armed = True
+
+        if s == 0 and p.inside_close_voids and p.entry_mode != "close_in" and side_prev != 0:
+            # Setup ends; the next close outside the band (either side) is a new breakout.
+            setup_dir, pending, side_prev = 0, False, _INSIDE
+
         if s != 0 and s != side_prev:
             if side_prev != 0 and (j - side_since) >= p.min_bars_prev_side:
                 setup_dir, setup_last, retests, pending = s, j, 0, False
