@@ -24,6 +24,22 @@ from src.bandretest.engine import Params, load_symbol, run_stream, trades_frame
 
 INK, MUTED, GRID = "#191919", "#666666", "#e6e6e6"
 UP, DOWN, BAND, STOP = "#00b894", "#ec4647", "#257de0", "#f47230"
+BREAK = "#7b4fd6"
+
+
+def breakout_dirs(e) -> np.ndarray:
+    """+1/-1 on candles whose close flips to the other side of the band, else 0."""
+    out = np.zeros(len(e.c), dtype=int)
+    side_prev = 0
+    for j in range(len(e.c)):
+        if np.isnan(e.upper[j]):
+            continue
+        s = 1 if e.c[j] > e.upper[j] else (-1 if e.c[j] < e.lower[j] else 0)
+        if s != 0 and s != side_prev:
+            if side_prev != 0:
+                out[j] = s
+            side_prev = s
+    return out
 
 
 def main() -> None:
@@ -46,8 +62,15 @@ def main() -> None:
         ax.bar(xi, abs(e.c[i] - e.o[i]) or e.c[i] * 1e-5, bottom=min(e.o[i], e.c[i]),
                width=width, color=col, linewidth=0, zorder=3)
 
-    sub = df[(df["entry_ns"] >= t0) & (df["entry_ns"] < t1)] if not df.empty else df
     span = float(np.nanmax(e.h[idx]) - np.nanmin(e.l[idx]))
+    brk = breakout_dirs(e)
+    for xi, i in zip(x, idx):
+        if brk[i] != 0:
+            y = e.h[i] + span * 0.025 if brk[i] == 1 else e.l[i] - span * 0.025
+            ax.plot(xi, y, marker="D", color=BREAK, markersize=7, markeredgecolor="white",
+                    markeredgewidth=1.0, zorder=6)
+
+    sub = df[(df["entry_ns"] >= t0) & (df["entry_ns"] < t1)] if not df.empty else df
     for n, (_, t) in enumerate(sub.iterrows(), start=1):
         d = int(t["dir"])
         ax.hlines(t["sl"], t["entry_time"], t["exit_time"], color=STOP, linewidth=2, zorder=4)
@@ -79,6 +102,8 @@ def main() -> None:
     ax.legend(
         handles=[
             Patch(color=BAND, alpha=0.28, label="Band (EMA 34 / SMA 21)"),
+            Line2D([], [], marker="D", color=BREAK, linestyle="", markersize=7,
+                   label="Doorbraak: candle sluit aan de andere kant van de band"),
             Line2D([], [], marker="^", color=INK, linestyle="", markersize=9, label="Instap long"),
             Line2D([], [], marker="v", color=INK, linestyle="", markersize=9, label="Instap short"),
             Line2D([], [], marker="X", color=INK, linestyle="", markersize=8, label="Uitstap"),
