@@ -637,6 +637,18 @@ python scripts/run_trend_paper.py                 # stand bijwerken
 python scripts/run_trend_paper.py --start 2026-06-01 --out /tmp/proef   # wat als eerder gestart
 ```
 
+## Datafout gevonden en hersteld (2026-12-07)
+
+In de maandbestanden van het Binance-archief ontbreken voor 30 munten (alfabetisch vanaf
+FIL, waaronder SOL, XRP, ZEC, LTC en TRX) vijf dagen: 26–28 februari en 1–2 april 2022, op
+alle timeframes. De dagbestanden van die dagen bestaan wel. `download_klines` vult zulke
+gaten nu aan uit de dagbestanden (`fill_gaps`); de lokale data is hersteld.
+
+Alle tabellen hierboven van vóór deze datum zijn met die vijf ontbrekende dagen berekend.
+Nagerekend op de herstelde data: de dagstrategie geeft exact dezelfde 2.297 trades en
++0,27 R; de hoofdversie van de band-retest verschuift per timeframe hooguit 0,02 R; de
+cijfers van "Dagkaart eerst" hooguit 0,01 R. Geen enkele conclusie verandert.
+
 ## Opnieuw draaien
 
 ```bash

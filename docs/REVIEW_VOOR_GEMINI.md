@@ -419,3 +419,22 @@ winstkans fade + winstkans break + beide verliezen = 100% (41% + 56% + 3%).
     die ik zelf heb gekozen.
 21. **Dode perioden.** Twee van de 65 munten (CTK, CVC) hebben een lange vlakke periode in
     de data; niveaus met een dag-ATR onder 0,5% van de prijs worden overgeslagen.
+22. **Ontbrekende dagen in de brondata (gevonden op 2026-12-07).** De maandbestanden van
+    het Binance-archief missen voor 30 munten 26–28 februari en 1–2 april 2022. Alle
+    resultaten in hoofdstuk 8 zijn daarmee berekend. Op herstelde data blijft de
+    dagstrategie gelijk (2.297 trades, +0,27 R) en verschuift de band-retest hooguit
+    0,02 R per timeframe. De downloader vult zulke gaten nu aan (`fill_gaps`).
+
+## 11. Papieren test van de dagstrategie (gestart 2026-12-08)
+
+`src/paper/trend_replay.py` en `scripts/run_trend_paper.py`. Geen opgeslagen toestand:
+elke run haalt de dagcandles opnieuw op, speelt de regels na vanaf de startdatum en
+schrijft `paper/trend_breakout/STATUS.md`, `trades.csv` en `positions.csv` opnieuw.
+Controle: met startdatum nul geeft deze code op alle 79 munten dezelfde 2.297 trades als
+`verify_trend_breakout_binance.py` (instapmoment, richting, reden en resultaat tot op
+1e-12). Positiegrootte: 0,5% van de gerealiseerde rekening op het moment van instap.
+Zwakke punten: koersen komen 8 tot 12 uur na het dagslot beschikbaar, dus de instap op de
+openingskoers is voor een mens niet meer haalbaar op het moment dat het signaal bekend
+is; funding van de lopende maand telt als nul tot het maandbestand verschijnt; de 26
+munten zijn op omzet van vandaag gekozen uit de 79 geteste munten.
+

@@ -106,6 +106,10 @@ def download_klines(
         frames = [f for f in pool.map(lambda u: _fetch_zip_csv(u, sess), urls) if f is not None]
     if not frames:
         return pd.DataFrame(columns=["open_time", "open", "high", "low", "close", "volume"])
+    return fill_gaps(_normalise_klines(frames), symbol, tf, session=sess)
+
+
+def _normalise_klines(frames: list[pd.DataFrame]) -> pd.DataFrame:
     norm = []
     for f in frames:
         f = f.iloc[:, : len(KLINE_COLUMNS)].copy()
@@ -119,6 +123,49 @@ def download_klines(
     for c in ("open", "high", "low", "close", "volume"):
         df[c] = df[c].astype("float64")
     return df
+
+
+def fill_gaps(
+    df: pd.DataFrame,
+    symbol: str,
+    tf: str,
+    *,
+    session: requests.Session | None = None,
+    max_days: int = 62,
+) -> pd.DataFrame:
+    """Fetch the daily archive files for days that are missing from ``df``.
+
+    Some monthly archive files are incomplete (for 30 coins the files of February and April
+    2022 lack three and two days) while the daily files for those days exist. Gaps longer
+    than ``max_days`` (a coin that was delisted for a while) are left alone.
+    """
+    if len(df) < 2:
+        return df
+    step = TF_MINUTES[tf] * 60_000
+    ot = df["open_time"].to_numpy(dtype="int64")
+    days: set[date] = set()
+    for i in (ot[1:] - ot[:-1] > step).nonzero()[0]:
+        first = pd.Timestamp(int(ot[i]) + step, unit="ms").date()
+        last = pd.Timestamp(int(ot[i + 1]) - step, unit="ms").date()
+        if (last - first).days < max_days:
+            d = first
+            while d <= last:
+                days.add(d)
+                d = date.fromordinal(d.toordinal() + 1)
+    if not days:
+        return df
+    sess = session or requests.Session()
+    urls = [
+        f"{BASE_URL}/daily/klines/{symbol}/{tf}/{symbol}-{tf}-{d.isoformat()}.zip"
+        for d in sorted(days)
+    ]
+    with ThreadPoolExecutor(max_workers=12) as pool:
+        frames = [f for f in pool.map(lambda u: _fetch_zip_csv(u, sess), urls) if f is not None]
+    if not frames:
+        return df
+    extra = _normalise_klines(frames)
+    out = pd.concat([df[extra.columns], extra], ignore_index=True)
+    return out.drop_duplicates("open_time").sort_values("open_time").reset_index(drop=True)
 
 
 def download_funding(

@@ -27,7 +27,13 @@ import numpy as np
 import pandas as pd
 import requests
 
-from src.bandretest.data import BASE_URL, KLINE_COLUMNS, _fetch_zip_csv, _month_range
+from src.bandretest.data import (
+    BASE_URL,
+    _fetch_zip_csv,
+    _month_range,
+    _normalise_klines,
+    fill_gaps,
+)
 
 DAY_MS = 86_400_000
 DAY_NS = DAY_MS * 1_000_000
@@ -92,17 +98,7 @@ def fetch_daily(
     cols = ["open_time", "open", "high", "low", "close", "volume"]
     if not frames:
         return pd.DataFrame(columns=cols)
-    norm = []
-    for f in frames:
-        f = f.iloc[:, : len(KLINE_COLUMNS)].copy()
-        f.columns = KLINE_COLUMNS[: f.shape[1]]
-        norm.append(f[cols])
-    df = pd.concat(norm, ignore_index=True)
-    df["open_time"] = df["open_time"].astype("int64")
-    df.loc[df["open_time"] > 10**14, "open_time"] //= 1000  # some files use microseconds
-    df = df.drop_duplicates("open_time").sort_values("open_time").reset_index(drop=True)
-    for c in cols[1:]:
-        df[c] = df[c].astype("float64")
+    df = fill_gaps(_normalise_klines(frames), symbol, "1d", session=sess)
     lo = pd.Timestamp(start, tz="UTC").value // 1_000_000
     hi = pd.Timestamp(end, tz="UTC").value // 1_000_000
     return df[(df["open_time"] >= lo) & (df["open_time"] <= hi)].reset_index(drop=True)
