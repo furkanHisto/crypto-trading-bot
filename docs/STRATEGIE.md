@@ -255,6 +255,32 @@ Het resterende risico is geen look-ahead maar het aantal pogingen: er zijn ruim 
 varianten op dezelfde jaren getest. Een kleine plus telt pas als hij standhoudt op
 2025–2026, die nog niet zijn aangeraakt.
 
+## Eenmalige controle op 2025–2026 (uitgevoerd op 2026-12-07)
+
+Vooraf vastgelegde versie: `fc_two_step_touch_flip_sl2%` (hele-candle-doorbraak, stop 2%,
+stop in twee stappen, extra weekly zones, gebroken-zone-regel). Eén keer gedraaid op
+2025-01-01 t/m 2026-12-05, 6 munten. Deze jaren zijn hierna niet meer "ongezien".
+
+| Timeframe | Trades | Gemiddeld na kosten | Marge (95%) | Totaal | Grootste terugval | Zelfde versie 2020–2024 |
+|---|---|---|---|---|---|---|
+| 15m | 1.351 | −0,01 R | ± 0,08 | −14 R | 58 R | −0,02 R |
+| 1h | 650 | +0,03 R | ± 0,13 | +18 R | 55 R | +0,06 R |
+| 4h | 342 | +0,14 R | ± 0,34 | +49 R | 36 R | +0,01 R |
+
+- 1h per jaar: 2025 −0,05 R, 2026 +0,13 R. 4h: 2025 −0,13 R, 2026 +0,60 R.
+- De plus op 4h komt van één munt: ZEC 4h levert +68 R, de andere vijf samen −19 R.
+- Zonder de beste 1% van de trades is elke timeframe negatief (−0,09 / −0,08 / −0,10 R).
+- Acht trades stonden aan het eind van de data nog open en zijn tegen de laatste prijs
+  meegeteld (samen ongeveer +39 R, waarvan +18 R op 4h).
+
+Conclusie: de uitkomst past bij 2020–2024 en is niet van nul te onderscheiden. Er is geen
+aangetoond voordeel. De terugval (55 R op 1h) is drie keer zo groot als de totale winst
+(18 R), dus deze versie is niet geschikt om met echt geld te draaien.
+
+```bash
+python scripts/run_bandretest_backtest.py --period oos --variants "fc_two_step_touch_flip_sl2%"
+```
+
 ## Opnieuw draaien
 
 ```bash
