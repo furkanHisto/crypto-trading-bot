@@ -1,8 +1,12 @@
-# Algoritme en testmethode, ter controle door een tweede lezer
+# Algoritme, testmethode en resultaten, ter controle door een tweede lezer
 
-Dit document beschrijft stap voor stap wat de code doet, zodat iemand anders (mens of
-AI) het kan nalopen op denkfouten en programmeerfouten. Het beschrijft de code zoals die
-nu is, niet zoals ze bedoeld was. Waar ik zelf twijfel staat dat in hoofdstuk 8.
+Dit document beschrijft stap voor stap wat de code doet en wat de tests hebben opgeleverd,
+zodat iemand anders (mens of AI) het kan nalopen op denkfouten en programmeerfouten. Het
+beschrijft de code zoals die nu is, niet zoals ze bedoeld was. De algoritmes staan in
+hoofdstuk 1 t/m 7, de resultaten in hoofdstuk 8, en waar ik zelf twijfel in hoofdstuk 9.
+
+Repository: `furkanHisto/crypto-trading-bot`, branch `claude/band-retest-strategy`.
+Alle cijfers zijn opnieuw te maken met de opdrachten in `docs/STRATEGIE.md`.
 
 Gevraagd aan de lezer: zoek vooral naar (a) gebruik van informatie uit de toekomst,
 (b) te gunstige aannames over het vullen van orders en kosten, (c) fouten in de statistiek
@@ -42,6 +46,10 @@ Afwijkingen van de standaardinstellingen: `breakout_mode="full_candle"`,
 `sl_min_pct = sl_max_pct = 0.02`, `two_step=True`, `zone_touch=True`,
 `zone_flip_filter=True`. Verder: `retest_window=12`, `max_retests=3`, `min_rr=1.0`,
 `be_trigger_r=1.0`, `sl_buffer_pct=0.001`, `zone_near_pct=0.02`.
+
+Geteste afgeleiden van deze versie: `trend_filter_1d=True` (alleen long als de laatste
+gesloten dagcandle boven de 1d-band sloot, alleen short eronder) en `min_retest_no=2`
+(de eerste retest wordt geteld maar niet gehandeld; instap pas bij de tweede).
 
 ### 3.1 Doorbraak (beoordeeld op het slot van candle `j`)
 
@@ -148,7 +156,7 @@ eerst de stop, dan het doel.
   vastgelegde versie, en daarna nog één keer voor de trendfilter.
 - De 8 andere munten zijn alleen als controle gebruikt.
 - In totaal zijn ongeveer 80 varianten op dezelfde ontwikkeldata geprobeerd.
-- Foutmarge in de tabellen: `1,96 × standaardafwijking / √aantal` (zie 8.1).
+- Foutmarge in de tabellen: `1,96 × standaardafwijking / √aantal` (zie 9.1).
 - Controle op vooruitkijken: dezelfde run op volledige data en op data die op een datum
   is afgekapt; alle trades die vóór die datum sloten moeten identiek zijn (18 runs gelijk,
   plus 6 testgevallen in `tests/test_bandretest.py`).
@@ -195,8 +203,124 @@ gewaardeerd.
 - `blind_test.py`: trekt met een vaste seed 100 van de 1h-trades (14 munten, 2020–2026)
   en tekent elke trade tot aan de instap: alle gesloten 1h- en 4h-candles vóór de vulling,
   plus van de vul-candle alleen de open en de vulprijs. Munt, datum en prijs zijn verborgen.
+  Ronde 2 trekt 100 andere trades en toont 15m, 1h, 4h, 1d en 1w apart, elk met de
+  candle die op het instapmoment nog loopt (opgebouwd uit 5m-candles tot aan de vulling).
+- De eigenaar van de strategie koos per grafiek "nemen" of "skippen". De uitkomst van een
+  trade is het resultaat van de bot-simulatie uit 3.4 (R na kosten); "winnend" = boven nul.
+- Los van de uitstapregels is ook gemeten of de prijs na de instap eerst +1R, +2R of +3R
+  haalt of eerst de stop (5m-candles, tot 30 dagen, stop gaat voor bij dezelfde candle).
+- Nabootsen van de keuzes: per trade zijn kenmerken berekend op de laatste gesloten
+  candle vóór de instap (o.a. breedte van de 4h-band in ATR, efficiëntie en aantal wissels
+  op 4h, helling van de band, richting). Een logistische regressie op die kenmerken
+  voorspelt de keuzes; het model is daarna toegepast op alle 1h-trades van hoofdstuk 3.
 
-## 8. Punten waar ik zelf een fout of zwakte vermoed
+## 8. Resultaten
+
+R = resultaat als veelvoud van het risico per trade, na kosten en funding. ± is de marge
+uit hoofdstuk 5 (zie 9.1 voor de beperking). Tussen haakjes het aantal trades.
+
+### 8.1 Band-retest op de ontwikkeldata (6 munten, 2020–2024), gemiddelde R per trade
+
+| Versie | 15m | 1h | 4h |
+|---|---|---|---|
+| Basis: stop 0,1% voorbij de band (max 1%), doel = eerste obstakel | −0,44 (59.095) | −0,29 (14.517) | −0,23 (3.963) |
+| Vaste stop 2% | −0,04 | −0,02 | −0,03 |
+| Instap op candle-slot, stop 2% | −0,08 | −0,07 | −0,04 |
+| Doorbraak = hele candle voorbij de band, stop 2% | −0,02 | −0,00 | −0,07 |
+| Idem, alles eruit op 1R | −0,03 | −0,03 | −0,08 |
+| Idem, uitstappen in twee stappen | −0,03 | +0,05 | −0,02 |
+| Idem + extra weekly zones + gebroken-zone-regel (hoofdversie, hoofdstuk 3) | −0,02 | +0,06 | +0,01 |
+| Hoofdversie met trailing achter swings in plaats van de band | −0,05 | −0,01 | +0,02 |
+| Hoofdversie + trendfilter 1d | +0,01 | +0,16 | +0,05 |
+| Hoofdversie, alleen tweede retest | −0,01 | +0,02 | +0,16 |
+
+- Vóór kosten ligt de basis op +0,01 tot +0,04 R; de kosten zijn 0,24 tot 0,47 R omdat
+  de stop zo dicht bij de instap ligt.
+- Raster met vaste stop en vast doel (18 combinaties, stop 1/2/3%, doel 0,5R tot 5R): het
+  winstpercentage ligt overal binnen 1 à 2 procentpunt van wat nodig is om op nul te
+  eindigen (bijvoorbeeld stop 2%, doel 2%: 49,9% wint, 50,0% nodig).
+- Losse controle: na een retest haalt de prijs +1% vóór −1% in 50 tot 52% van de gevallen.
+
+### 8.2 Hoofdversie en twee afgeleiden op drie datasets
+
+| Data | Timeframe | Hoofdversie | + trendfilter 1d | Alleen tweede retest |
+|---|---|---|---|---|
+| 6 munten, 2020–2024 | 15m | −0,02 (4.905) | +0,01 | −0,01 ± 0,08 (2.634) |
+| | 1h | +0,06 ± 0,09 (2.459) | +0,16 ± 0,14 | +0,02 ± 0,13 (972) |
+| | 4h | +0,01 ± 0,16 (1.094) | +0,05 | +0,16 ± 0,28 (383) |
+| 6 munten, 2025–2026 | 15m | −0,01 ± 0,08 (1.351) | +0,04 | 0,00 ± 0,11 (749) |
+| | 1h | +0,03 ± 0,13 (650) | +0,04 ± 0,18 | −0,19 ± 0,14 (244) |
+| | 4h | +0,14 ± 0,34 (342) | +0,31 ± 0,53 | −0,33 ± 0,19 (115) |
+| 8 andere munten, 2020–2026 | 15m | −0,07 ± 0,04 (9.350) | −0,05 | −0,07 ± 0,06 (4.884) |
+| | 1h | −0,02 ± 0,06 (4.551) | +0,01 ± 0,08 | 0,00 ± 0,11 (1.683) |
+| | 4h | +0,06 ± 0,15 (2.033) | +0,19 ± 0,26 | +0,14 ± 0,16 (688) |
+
+- Hoofdversie op 2025–2026, 4h: ZEC levert +68 R, de andere vijf munten samen −19 R.
+- Zonder de beste 1% van de trades is de hoofdversie op de 6 munten negatief: 1h 2020–2024
+  −0,11 R; 2025–2026 −0,09 / −0,08 / −0,10 R (15m / 1h / 4h).
+- Conclusie: geen aangetoond voordeel; de trendfilter en de tweede-retest-regel houden
+  niet stand buiten de data waarop ze er goed uitzagen.
+
+### 8.3 Zijwaarts overslaan
+
+Zes maten × drie timeframes waarop de maat is berekend × drie instap-timeframes, grenzen
+van de 6 munten toegepast op de 8 andere. Geen enkele maat laat op beide sets zien dat
+trades in een zijwaartse markt slechter zijn. Voorbeeld 1h, ADX 14 op 1h, van meest naar
+minst zijwaarts: 6 munten +0,16 / +0,02 / 0,00; 8 andere +0,09 / −0,14 / −0,01.
+
+### 8.4 Blinde test (150 handmatige keuzes)
+
+| | Nemen | Skippen |
+|---|---|---|
+| Ronde 1 (1h en 4h zichtbaar, 100 trades) | −0,14 R (46), 26% winnend | −0,15 R (54), 39% winnend |
+| Ronde 2 (vijf timeframes, 50 trades) | +0,07 R (21), 38% winnend | +0,31 R (29), 38% winnend |
+| Samen | −0,07 R ± 0,39 (67) | +0,01 R ± 0,35 (83) |
+| Prijs haalt eerst +1R / +2R / +3R (samen) | 52% / 30% / 23% | 52% / 30% / 25% |
+
+- Permutatietest op het verschil in gemiddelde R (beide rondes): kans op toeval 77%.
+- Afloop van de 67 genomen trades: 32 stop (−1,06 R), 25 rond de instap (+0,08 R),
+  10 op de meeschuivende stop (+2,69 R). Van de 83 overgeslagen: 40 / 23 / 20.
+- Nabootsmodel ronde 1 (kenmerken: long, helling 1h-band over 96 candles in de richting
+  van de trade, beweging en helling op 4h): 74% van de keuzes goed in kruisvalidatie. Op
+  7.627 1h-trades: "nemen" +0,07 R ± 0,08 (3.575), "skippen" −0,04 R ± 0,05 (4.052);
+  alle longs +0,06 R, alle shorts −0,05 R.
+- Nabootsmodel ronde 2 (breedte 4h-band, efficiëntie 4h, wissels 4h): 80% goed. Op 7.611
+  1h-trades: "nemen" +0,03 R ± 0,08 (2.568), "skippen" 0,00 R ± 0,06 (5.043); per dataset
+  +0,15 / −0,14 / −0,01 tegen +0,01 / +0,10 / −0,02.
+
+### 8.5 Dagstrategie `trend_breakout_v1` (Donchian 40, EMA 200, stop 3 × ATR, uitstap 20 dagen)
+
+| Munten | Periode | Trades | Gemiddeld | ± (hoofdstuk 5) | Hele maanden opnieuw getrokken |
+|---|---|---|---|---|---|
+| 7 uit de spec | 2023-12 t/m 2026-12 | 111 | +0,55 R | 0,48 | |
+| 7 uit de spec | 2020 t/m 2023-11 | 127 | +1,36 R | 1,34 | |
+| 7 andere grote munten | 2023-12 t/m 2026-12 | 111 | +0,77 R | 0,87 | |
+| 7 andere grote munten | 2020 t/m 2023-11 | 127 | +0,24 R | 0,43 | |
+| Deze 14 samen | 2020 t/m 2026-12 | 476 | +0,73 R | 0,44 | +0,23 tot +1,35 |
+| 65 overige munten uit 2020 | 2020 t/m 2026-12 | 1.821 | +0,15 R | 0,10 | −0,03 tot +0,33 |
+| Alle 79 | 2020 t/m 2026-12 | 2.297 | +0,27 R | 0,12 | +0,06 tot +0,51 |
+| Alle 79 | 2022 t/m 2026-12 | 1.857 | +0,16 R | 0,09 | −0,04 tot +0,34 |
+| Alle 79, alleen long | 2020 t/m 2026-12 | 929 | +0,54 R | 0,29 | +0,07 tot +1,09 |
+| Alle 79, alleen short | 2020 t/m 2026-12 | 1.368 | +0,08 R | 0,05 | −0,11 tot +0,28 |
+
+- `SPEC.md` meldt +0,59 R over 115 trades op OKX-data voor de eerste regel; de herbouw
+  geeft +0,55 R over 111 trades.
+- Afgekapt op 2024-07-01 zijn alle 290 eerder gesloten trades identiek.
+- Buurwaarden (N = 20, 30, 40, 55, 80; stop 2, 3, 4 × ATR), alle 14 munten: +0,23 tot
+  +1,16 R, oplopend met N.
+- Per jaar, alle 79 munten: 2020 +3,13; 2021 +0,30; 2022 +0,06; 2023 0,00; 2024 +0,22;
+  2025 +0,13; 2026 +0,45.
+- De beste 1% van de trades (22 stuks) levert 84% van de totale winst.
+
+| Rekeningcurve (munten, risico per trade) | Per jaar | Grootste terugval |
+|---|---|---|
+| 14 munten, 1% | +49% | 51% (mei 2021 – nov 2024) |
+| 14 munten, 0,5% | +26% | 32% |
+| 79 munten, 0,25% | +20% | 42% (sep 2021 – mrt 2024) |
+| 65 overige munten, 0,2% | +7% | 30% |
+| Bitcoin kopen en vasthouden | +27% | 77% |
+
+## 9. Punten waar ik zelf een fout of zwakte vermoed
 
 1. **Foutmarges te smal.** De formule in hoofdstuk 5 neemt aan dat trades onafhankelijk
    zijn. Trades op verschillende munten in dezelfde periode winnen en verliezen samen.
@@ -228,3 +352,12 @@ gewaardeerd.
 11. **Zijwaarts-test.** Trades zijn achteraf gesorteerd; de backtest is niet opnieuw
     gedraaid met het filter, dus het effect van vrijgekomen posities is niet gemeten.
 12. **Binance in plaats van BloFin.** Prijzen, funding en uitschieters kunnen verschillen.
+13. **Blinde test.** 150 keuzes is weinig (marge ± 0,4 R). De uitkomst hangt af van de
+    uitstapregels van de bot, niet van hoe de eigenaar zelf een trade zou beheren. In
+    ronde 1 waren alleen 1h en 4h te zien.
+14. **Nabootsmodel.** De kenmerken zijn gekozen nadat ik had gezien welke het sterkst met
+    de keuzes samenhingen, op 100 respectievelijk 50 voorbeelden. De modellen van ronde 1
+    en ronde 2 gebruiken andere kenmerken; de keuzes zelf waren dus niet stabiel.
+15. **Losse analyses buiten de repo.** Het scoren van de keuzes zit in `blind_test.py`;
+    de analyse van de kenmerken en het nabootsmodel zijn losse scripts die niet zijn
+    ingecheckt.
