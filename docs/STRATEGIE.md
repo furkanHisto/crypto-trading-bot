@@ -366,9 +366,32 @@ grafiek is met de hand "nemen" of "skippen" gekozen (`scripts/research/blind_tes
   −0,06), maar komt vrijwel helemaal van de voorkeur voor longs: alle longs +0,06 R, alle
   shorts −0,05 R.
 
-Conclusie: deze manier van kiezen maakt het resultaat iets minder slecht, niet winstgevend.
-Beperking: in ronde 1 waren alleen 1h en 4h te zien. Ronde 2 (`--round 2`) toont andere
-trades met 15m, 1h, 4h, 1d en 1w.
+Beperking: in ronde 1 waren alleen 1h en 4h te zien.
+
+### Ronde 2: andere trades, met 15m, 1h, 4h, 1d en 1w (50 beantwoord)
+
+| Keuze | Trades | Gemiddeld na kosten | Winnend |
+|---|---|---|---|
+| Nemen | 21 | +0,07 R | 38% |
+| Skippen | 29 | +0,31 R | 38% |
+| Beide rondes: nemen | 67 | −0,07 R (± 0,39) | 30% |
+| Beide rondes: skippen | 83 | +0,01 R (± 0,35) | 39% |
+
+- Ook met alle timeframes geen voordeel voor de genomen trades (verschil over beide rondes
+  −0,08 R, kans op toeval 77%). De twee grootste winnaars van ronde 2 (+9,4 R en +5,5 R)
+  zijn overgeslagen.
+- De keuzes in ronde 2 volgen wel een duidelijke regel: nemen bij een brede 4h-band, een
+  rechte 4h-beweging (hoge efficiëntie) en weinig wissels van kant op 4h. Dat is "niet
+  zijwaarts". Een model met die drie kenmerken voorspelt 80% van de keuzes. De voorkeur
+  voor longs uit ronde 1 is in ronde 2 verdwenen.
+- Die regel op alle 7.611 1h-trades: "nemen" +0,03 R (± 0,08), "skippen" 0,00 R (± 0,06).
+  Per dataset wisselt het teken (6 munten 2020–2024: +0,15 tegen +0,01; 2025–2026: −0,14
+  tegen +0,10; 8 andere munten: −0,01 tegen −0,02).
+
+Conclusie: wat met het oog als "zijwaarts" wordt overgeslagen is in code na te bootsen,
+maar de overgeslagen trades zijn niet slechter dan de genomen trades. Het kleine verschil
+in ronde 1 kwam van de voorkeur voor longs. Een zijwaarts-filter verbetert de band-retest
+niet.
 
 ## Controle van de dagstrategie `trend_breakout_v1` (Track 1A)
 
