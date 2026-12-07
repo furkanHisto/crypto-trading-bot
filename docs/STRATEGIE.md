@@ -393,6 +393,33 @@ maar de overgeslagen trades zijn niet slechter dan de genomen trades. Het kleine
 in ronde 1 kwam van de voorkeur voor longs. Een zijwaarts-filter verbetert de band-retest
 niet.
 
+## Pas instappen bij de tweede retest (`min_retest_no=2`)
+
+Regel: de eerste retest wordt niet gehandeld. Houdt de band (geen slot erdoorheen) en
+loopt de prijs weer weg, dan is de volgende aanraking de instap. Getest bovenop
+`fc_two_step_touch_flip_sl2%`, met alleen de tweede retest (`..._r2only_sl2%`).
+
+| Data | Timeframe | Elke retest | Alleen tweede retest |
+|---|---|---|---|
+| 6 munten, 2020–2024 | 15m | −0,02 R (4.905) | −0,01 R ± 0,08 (2.634) |
+| 6 munten, 2020–2024 | 1h | +0,06 R (2.459) | +0,02 R ± 0,13 (972) |
+| 6 munten, 2020–2024 | 4h | +0,01 R (1.094) | +0,16 R ± 0,28 (383) |
+| 6 munten, 2025–2026 | 15m | −0,01 R (1.351) | 0,00 R ± 0,11 (749) |
+| 6 munten, 2025–2026 | 1h | +0,03 R (650) | −0,19 R ± 0,14 (244) |
+| 6 munten, 2025–2026 | 4h | +0,14 R (342) | −0,33 R ± 0,19 (115) |
+| 8 andere munten, 2020–2026 | 15m | −0,07 R (9.350) | −0,07 R ± 0,06 (4.884) |
+| 8 andere munten, 2020–2026 | 1h | −0,02 R (4.551) | 0,00 R ± 0,11 (1.683) |
+| 8 andere munten, 2020–2026 | 4h | +0,06 R (2.033) | +0,14 R ± 0,16 (688) |
+
+Het aantal trades halveert ruwweg. Op 15m en 1h verandert het gemiddelde niet. Op 4h is
+het op twee datasets hoger en op 2025–2026 duidelijk lager; alle drie samen +0,10 R over
+1.186 trades, binnen de marge, en zonder de beste 1% van de trades nul of negatief.
+Conclusie: geen aantoonbare verbetering.
+
+```bash
+python scripts/run_bandretest_backtest.py --period is --variants "fc_two_step_touch_flip_sl2%" "fc_two_step_touch_flip_r2only_sl2%"
+```
+
 ## Controle van de dagstrategie `trend_breakout_v1` (Track 1A)
 
 De regels uit `SPEC.md` zijn los van de bestaande code opnieuw geschreven

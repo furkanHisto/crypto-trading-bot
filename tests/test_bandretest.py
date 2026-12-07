@@ -259,6 +259,17 @@ def test_close_through_band_flips_setup_to_short():
     assert shorts[0]["entry"] == pytest.approx(sd.tfs["15m"].lower[j - 1])
 
 
+def test_min_retest_no_skips_the_first_retest_and_takes_the_second():
+    closes = base_path() + [INSIDE_CLOSE, 103.0, 103.0, 103.0]
+    j = len(closes) - 4
+    wicks = {j: {"low": 99.0}, j + 3: {"low": 99.0}}
+    _, plain, _ = run(closes, wicks)
+    _, second, stats = run(closes, wicks, replace(PLAIN, min_retest_no=2))
+    assert [t["retest_no"] for t in second] == [2]
+    assert second[0]["entry_ns"] == plain[1]["entry_ns"]
+    assert stats["retests"] == 2  # the first retest is still counted, just not traded
+
+
 def test_new_retest_needs_a_candle_that_does_not_touch():
     closes = base_path() + [103.0, 103.0]
     j = len(closes) - 1

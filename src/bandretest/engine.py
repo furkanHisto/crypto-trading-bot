@@ -64,6 +64,9 @@ class Params:
     sl_min_pct: float = 0.0  # stop never closer than this to entry (0 = off)
     retest_window: int = 12
     max_retests: int = 3  # 0 = unlimited
+    # First retest that may be traded. 2 = wait until the first retest has held (price
+    # touched the band, did not close through it and moved away again) and enter on the next.
+    min_retest_no: int = 1
     # True: price must first leave the band (one candle that does not touch it) after the
     # breakout before a touch counts as the first retest.
     first_retest_needs_gap: bool = False
@@ -731,7 +734,9 @@ def run_stream(
                     retests += 1
                     setup_last = j
                     stats["retests"] += 1
-                    if p.max_retests == 0 or retests <= p.max_retests:
+                    if retests >= p.min_retest_no and (
+                        p.max_retests == 0 or retests <= p.max_retests
+                    ):
                         if p.entry_mode == "touch":
                             q0 = -1
                             for q in range(s5[j], e5[j]):
@@ -781,8 +786,10 @@ def run_stream(
                     retests += 1
                     setup_last = j
                     stats["retests"] += 1
-                    if (p.max_retests == 0 or retests <= p.max_retests) and (
-                        j + 1 < n and s5[j + 1] < e5[j + 1]
+                    if (
+                        retests >= p.min_retest_no
+                        and (p.max_retests == 0 or retests <= p.max_retests)
+                        and (j + 1 < n and s5[j + 1] < e5[j + 1])
                     ):
                         q0 = s5[j + 1]
                         if x_open_ns[q0] < busy_until:

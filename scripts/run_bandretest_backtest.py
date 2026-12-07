@@ -141,6 +141,16 @@ VARIANTS: dict[str, Params] = {
         BASE, breakout_mode="full_candle", sl_min_pct=0.02, sl_max_pct=0.02, two_step=True,
         zone_touch=True, zone_flip_filter=True, trend_filter_1d=True,
     ),
+    # Stricter retest: skip the first retest, enter on the second (r2only) or on the
+    # second and third (r2), on the version checked out-of-sample.
+    "fc_two_step_touch_flip_r2_sl2%": replace(
+        BASE, breakout_mode="full_candle", sl_min_pct=0.02, sl_max_pct=0.02, two_step=True,
+        zone_touch=True, zone_flip_filter=True, min_retest_no=2,
+    ),
+    "fc_two_step_touch_flip_r2only_sl2%": replace(
+        BASE, breakout_mode="full_candle", sl_min_pct=0.02, sl_max_pct=0.02, two_step=True,
+        zone_touch=True, zone_flip_filter=True, min_retest_no=2, max_retests=2,
+    ),
     # Wider stops: fixed distance from the entry (entry is at the band edge).
     "sl_fixed_1%": replace(BASE, sl_min_pct=0.01, sl_max_pct=0.01),
     "sl_fixed_2%": replace(BASE, sl_min_pct=0.02, sl_max_pct=0.02),
