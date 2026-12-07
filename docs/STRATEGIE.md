@@ -343,6 +343,33 @@ de range voorbij is.
 python scripts/research/sideways_buckets.py is.csv other.csv --variant "fc_two_step_touch_flip_sl2%"
 ```
 
+## Blinde test: nemen of skippen (ronde 1, 2026-12-07)
+
+100 willekeurige 1h-trades van `fc_two_step_touch_flip_sl2%` (14 munten, 2020–2026) zijn
+getekend tot aan de instap, met 1h en 4h in beeld en munt, datum en prijs verborgen. Per
+grafiek is met de hand "nemen" of "skippen" gekozen (`scripts/research/blind_test.py`).
+
+| Keuze | Trades | Gemiddeld na kosten | Winnend |
+|---|---|---|---|
+| Nemen | 46 | −0,14 R | 26% |
+| Skippen | 54 | −0,15 R | 39% |
+
+- Geen verschil tussen genomen en overgeslagen trades (kans op toeval 97%). De twee
+  grootste winnaars (+7,6 R en +7,3 R) zaten bij "nemen"; zonder die twee is het −0,49 R
+  tegen −0,25 R voor "skippen".
+- Wat de keuzes bepaalt: long wordt veel vaker genomen dan short (33 van 50 tegen 13 van
+  50), en een trade wordt genomen als de prijs op 1h en 4h al enkele dagen in de richting
+  van de trade loopt. Een eenvoudig model met die kenmerken voorspelt 74% van de keuzes.
+- Dat model toegepast op alle 7.627 1h-trades: "nemen" +0,07 R (± 0,08), "skippen"
+  −0,04 R (± 0,05). Het verschil wijst op alle drie de datasets dezelfde kant op (6 munten
+  2020–2024: +0,16 tegen −0,03; 2025–2026: +0,07 tegen −0,01; 8 andere munten: +0,02 tegen
+  −0,06), maar komt vrijwel helemaal van de voorkeur voor longs: alle longs +0,06 R, alle
+  shorts −0,05 R.
+
+Conclusie: deze manier van kiezen maakt het resultaat iets minder slecht, niet winstgevend.
+Beperking: in ronde 1 waren alleen 1h en 4h te zien. Ronde 2 (`--round 2`) toont andere
+trades met 15m, 1h, 4h, 1d en 1w.
+
 ## Controle van de dagstrategie `trend_breakout_v1` (Track 1A)
 
 De regels uit `SPEC.md` zijn los van de bestaande code opnieuw geschreven

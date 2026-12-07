@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blinde test ronde 2</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* Layout: one chart at a time in a single column; the two answer buttons stay at the bottom of the screen. */
+:root {
+  color-scheme: light;
+  --paper: #f4f5f7;
+  --card: #ffffff;
+  --ink: #16181d;
+  --muted: #5b616e;
+  --line: #dcdfe5;
+  --take: #0b7a5f;
+  --skip: #3b4252;
+  --accent: #1f5fbf;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--paper); color: var(--ink); font: 400 16px/1.5 var(--font-body); }
+main { max-width: 760px; margin: 0 auto; padding: 20px 16px 132px; display: flex; flex-direction: column; gap: 16px; }
+h1 { font-size: 22px; line-height: 1.25; margin: 0; font-weight: 600; text-wrap: balance; }
+h2 { font-size: 16px; margin: 0; font-weight: 600; }
+p { margin: 0; max-width: 65ch; }
+.rules { display: flex; flex-direction: column; gap: 6px; color: var(--muted); font-size: 15px; }
+.rules strong { color: var(--ink); font-weight: 600; }
+.status { scroll-margin-top: 12px; display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; font-variant-numeric: tabular-nums; }
+.status .where { font-weight: 600; }
+.status .given { color: var(--muted); font-size: 14px; }
+.track { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; }
+.track > div { height: 100%; width: 0; background: var(--accent); }
+.chart { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 6px; min-height: 240px; }
+.chart img { display: block; width: 100%; max-width: 100%; height: auto; border-radius: 6px; }
+.tabs { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+.tabs button { background: var(--card); border: 1px solid var(--line); color: var(--ink); padding: 11px 4px; font-size: 15px; }
+.tabs button.on { background: var(--ink); border-color: var(--ink); color: #fff; }
+.loading { color: var(--muted); padding: 24px 12px; margin: 0; }
+.nav { display: flex; justify-content: space-between; gap: 12px; }
+button { font: 500 16px/1 var(--font-body); cursor: pointer; border-radius: 8px; }
+button:focus-visible, textarea:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.ghost { background: none; border: 1px solid var(--line); color: var(--ink); padding: 10px 14px; }
+.ghost:disabled { color: #a3a8b3; cursor: default; }
+.bar { position: fixed; left: 0; right: 0; bottom: 0; background: var(--card); border-top: 1px solid var(--line); padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px)); }
+.bar .inner { max-width: 728px; margin: 0 auto; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.answer { border: 2px solid transparent; color: #fff; padding: 16px 10px; font-size: 18px; font-weight: 600; }
+.answer small { display: block; font-weight: 400; font-size: 13px; margin-top: 6px; opacity: .85; }
+.answer.take { background: var(--take); }
+.answer.skip { background: var(--skip); }
+.answer.chosen { box-shadow: 0 0 0 3px var(--card), 0 0 0 6px var(--ink); }
+.result { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+.result textarea { width: 100%; min-height: 76px; resize: vertical; font: 500 15px/1.5 var(--font-mono); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 10px; background: var(--paper); overflow-wrap: anywhere; }
+.result .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.copy { background: var(--accent); border: 0; color: #fff; padding: 12px 16px; }
+.note { color: var(--muted); font-size: 14px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Blinde test, ronde 2: nu met alle timeframes</h1>
+  <div class="rules">
+    <p><strong>Elke grafiek stopt op het moment dat de bot instapt.</strong> Munt, datum en prijs zijn verborgen; de as toont procenten ten opzichte van de instapprijs.</p>
+    <p>Wissel met de knoppen boven de grafiek tussen 15m, 1u, 4u, daily en weekly. De laatste candle is de candle die op het instapmoment nog loopt.</p>
+    <p>Kies <strong>Nemen</strong> als je deze trade zelf zou openen en <strong>Skippen</strong> als je zou blijven kijken. Dit zijn andere trades dan in ronde 1.</p>
+  </div>
+
+  <div class="status">
+    <span class="where" id="where"></span>
+    <span class="given" id="given"></span>
+  </div>
+  <div class="track" aria-hidden="true"><div id="fill"></div></div>
+
+  <div class="tabs" role="group" aria-label="Timeframe">
+    <button type="button" data-tf="15m">15m</button>
+    <button type="button" data-tf="1h">1u</button>
+    <button type="button" data-tf="4h">4u</button>
+    <button type="button" data-tf="1d">Daily</button>
+    <button type="button" data-tf="1w">Weekly</button>
+  </div>
+  <div class="chart"><p class="loading" id="loading">Grafiek laden…</p><img id="chart" alt="Grafiek tot aan het instapmoment"></div>
+
+  <div class="nav">
+    <button class="ghost" id="prev" type="button">Vorige</button>
+    <button class="ghost" id="next" type="button">Volgende</button>
+  </div>
+
+  <section class="result" aria-labelledby="result-title">
+    <h2 id="result-title">Je antwoordcode</h2>
+    <p class="note" id="result-note"></p>
+    <textarea id="code" readonly aria-label="Antwoordcode"></textarea>
+    <div class="row">
+      <button class="copy" id="copy" type="button">Kopieer de code</button>
+      <span class="note" id="copied" role="status"></span>
+    </div>
+    <p class="note">Plak deze code in de chat met Claude. Vanaf 50 antwoorden kan er gerekend worden; alle __N__ geeft een betrouwbaarder beeld. De uitslag staat niet op deze pagina.</p>
+  </section>
+</main>
+
+<div class="bar">
+  <div class="inner">
+    <button class="answer take" id="take" type="button">Nemen<small>toets N</small></button>
+    <button class="answer skip" id="skip" type="button">Skippen<small>toets S</small></button>
+  </div>
+</div>
+
+<script>
+(function () {
+  var TOTAL = __N__, KEY = "blinde-test-v2";
+  var answers = [], pos = 0;
+  try {
+    var saved = JSON.parse(localStorage.getItem(KEY) || "null");
+    if (saved && typeof saved.a === "string" && /^[NS]*$/.test(saved.a) && saved.a.length <= TOTAL) {
+      answers = saved.a.split("");
+      pos = Math.min(answers.length, TOTAL - 1);
+    }
+  } catch (e) {}
+
+  var $ = function (id) { return document.getElementById(id); };
+  var tf = "1h", blocks = {};
+  function block(i) {
+    var b = Math.floor(i / 10);
+    if (!blocks[b]) {
+      blocks[b] = fetch("d" + b + ".json").then(function (r) {
+        if (!r.ok) { throw new Error("laden mislukt"); }
+        return r.json();
+      });
+      blocks[b].catch(function () { delete blocks[b]; });
+    }
+    return blocks[b];
+  }
+  function show() {
+    var want = pos, img = $("chart"), note = $("loading");
+    block(pos).then(function (recs) {
+      if (want !== pos) { return; }
+      img.src = "data:image/png;base64," + recs[pos % 10].img[tf];
+      img.hidden = false; note.hidden = true;
+    }, function () {
+      if (want !== pos) { return; }
+      img.hidden = true; note.hidden = false;
+      note.textContent = "De grafiek kon niet geladen worden. Controleer je verbinding en kies de timeframe opnieuw.";
+    });
+    if (pos + 10 < TOTAL) { block(pos + 10).catch(function () {}); }
+    var tabs = document.querySelectorAll(".tabs button");
+    for (var i = 0; i < tabs.length; i++) { tabs[i].classList.toggle("on", tabs[i].getAttribute("data-tf") === tf); }
+  }
+
+  function save() {
+    try { localStorage.setItem(KEY, JSON.stringify({ a: answers.join("") })); } catch (e) {}
+  }
+
+  function render() {
+    show();
+    $("where").textContent = "Grafiek " + (pos + 1) + " van " + TOTAL;
+    $("given").textContent = answers.length + " beantwoord";
+    $("fill").style.width = (100 * answers.length / TOTAL) + "%";
+    $("prev").disabled = pos === 0;
+    $("next").disabled = pos >= answers.length || pos === TOTAL - 1;
+    $("take").classList.toggle("chosen", answers[pos] === "N");
+    $("skip").classList.toggle("chosen", answers[pos] === "S");
+    $("code").value = answers.length ? "BT2-" + answers.join("") : "";
+    var n = answers.length;
+    $("result-note").textContent = n === 0 ? "Nog geen antwoorden. De code verschijnt zodra je begint."
+      : n < 50 ? n + " antwoorden. Nog " + (50 - n) + " tot het minimum van 50."
+      : n < TOTAL ? n + " antwoorden. Je kunt nu stoppen of doorgaan tot " + TOTAL + "."
+      : "Alle " + TOTAL + " grafieken beantwoord.";
+    $("copied").textContent = "";
+  }
+
+  function answer(ch) {
+    if (pos > answers.length) { return; }
+    answers[pos] = ch;
+    save();
+    tf = "1h";
+    if (pos < TOTAL - 1) { pos += 1; }
+    render();
+    try { $("where").scrollIntoView({ block: "start" }); } catch (e) { window.scrollTo(0, 0); }
+  }
+
+  $("take").addEventListener("click", function () { answer("N"); });
+  $("skip").addEventListener("click", function () { answer("S"); });
+  $("prev").addEventListener("click", function () { if (pos > 0) { pos -= 1; render(); } });
+  $("next").addEventListener("click", function () { if (pos < answers.length && pos < TOTAL - 1) { pos += 1; render(); } });
+  var tabButtons = document.querySelectorAll(".tabs button");
+  for (var t = 0; t < tabButtons.length; t++) {
+    tabButtons[t].addEventListener("click", function () { tf = this.getAttribute("data-tf"); show(); });
+  }
+  document.addEventListener("keydown", function (ev) {
+    if (ev.target === $("code") || ev.metaKey || ev.ctrlKey || ev.altKey) { return; }
+    var k = ev.key.toLowerCase();
+    if (k === "n") { answer("N"); }
+    else if (k === "s") { answer("S"); }
+    else if ("12345".indexOf(k) >= 0 && k.length === 1) { tf = ["15m", "1h", "4h", "1d", "1w"]["12345".indexOf(k)]; show(); }
+    else if (k === "arrowleft") { $("prev").click(); }
+    else if (k === "arrowright") { $("next").click(); }
+  });
+  $("copy").addEventListener("click", function () {
+    var box = $("code");
+    if (!box.value) { $("copied").textContent = "Er is nog niets om te kopiëren."; return; }
+    var done = function () { $("copied").textContent = "Gekopieerd."; };
+    var manual = function () { box.focus(); box.select(); $("copied").textContent = "Kopiëren lukte niet automatisch. De code is geselecteerd, kopieer hem met de hand."; };
+    try { navigator.clipboard.writeText(box.value).then(done, manual); } catch (e) { manual(); }
+  });
+  render();
+})();
+</script>
+</body>
+</html>
