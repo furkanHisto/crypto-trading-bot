@@ -103,6 +103,17 @@ VARIANTS: dict[str, Params] = {
         BASE, breakout_mode="full_candle", zone_flip_filter=True, two_step=True,
         sl_min_pct=0.02, sl_max_pct=0.02,
     ),
+    # Grid of fixed stop and fixed target distances on the same entries (whole-candle
+    # breakout): no break-even, no trailing, no obstacle targets. Shows whether any
+    # stop/target placement has an edge. Name: grid_s<stop %>_t<target in R>.
+    **{
+        f"grid_s{sl_pct:g}_t{r:g}": replace(
+            BASE, breakout_mode="full_candle", sl_min_pct=sl_pct / 100, sl_max_pct=sl_pct / 100,
+            tp_r_cap=r, tp_fixed_only=True, min_rr=0.0, be_trigger_r=1e9,
+        )
+        for sl_pct in (1.0, 2.0, 3.0)
+        for r in (0.5, 1.0, 1.5, 2.0, 3.0, 5.0)
+    },
     # Wider stops: fixed distance from the entry (entry is at the band edge).
     "sl_fixed_1%": replace(BASE, sl_min_pct=0.01, sl_max_pct=0.01),
     "sl_fixed_2%": replace(BASE, sl_min_pct=0.02, sl_max_pct=0.02),

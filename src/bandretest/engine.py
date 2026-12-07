@@ -78,6 +78,8 @@ class Params:
     # Fixed take-profit: the target is never further than this many R from the entry
     # (0 = off, the nearest obstacle is the only target).
     tp_r_cap: float = 0.0
+    # True: the target is always exactly ``tp_r_cap`` R away; obstacles are ignored.
+    tp_fixed_only: bool = False
     # Close half the position at this many R and move the stop to the entry; the other
     # half runs on to the target or the trailing stop (0 = off). Use with tp_mode "full".
     partial_r: float = 0.0
@@ -357,7 +359,7 @@ def run_stream(
             stats["skip_rr"] += 1
             return None
 
-        if p.tp_r_cap > 0 and (target is None or best > p.tp_r_cap * dist):
+        if p.tp_r_cap > 0 and (p.tp_fixed_only or target is None or best > p.tp_r_cap * dist):
             target, kind = fill + d * p.tp_r_cap * dist, "fixed_r"
 
         ch = sd.tfs[CONFLUENCE_TF[tf]]

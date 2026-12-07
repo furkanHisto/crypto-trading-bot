@@ -168,6 +168,27 @@ vallen weg): de bot vindt weinig zones. Voor ETH ziet hij er geen rond 1.600. Me
 handmatig level in `config/levels.yaml` (alleen live/paper) werkt de regel wel: de long
 van 3 december 23:55 op ETH 1h vervalt dan.
 
+## Raster van stop en winstdoel (2020–2024, hele-candle-regel)
+
+Zelfde instappen, vaste stop en vast doel, geen break-even en geen trailing. "Nodig" is
+het winstpercentage waarbij je vóór kosten op nul uitkomt (= 1 / (1 + doel in R)).
+
+1h, stop 2%:
+
+| Doel | Trades | Wint | Nodig | Gemiddeld na kosten |
+|---|---|---|---|---|
+| 1% (0,5R) | 7.767 | 66,1% | 66,7% | −0,04 |
+| 2% (1R) | 6.237 | 49,9% | 50,0% | −0,04 |
+| 3% (1,5R) | 5.426 | 40,6% | 40,0% | −0,03 |
+| 4% (2R) | 4.914 | 34,3% | 33,3% | −0,01 |
+| 6% (3R) | 4.291 | 25,8% | 25,0% | −0,01 |
+| 10% (5R) | 3.646 | 18,0% | 16,7% | +0,03 (± 0,08) |
+
+Met stop 1% en 3%, en op 15m en 4h, hetzelfde beeld: het winstpercentage ligt bij elke
+combinatie binnen 1 à 2 procentpunt van wat nodig is. Geen enkele plaatsing van stop en
+doel geeft een duidelijk voordeel. Alleen op 1h scoren verre doelen (3R en verder) iets
+boven de nullijn, binnen de toevalsmarge. De 18 varianten heten `grid_s<stop>_t<doel>`.
+
 ## Opnieuw draaien
 
 ```bash
