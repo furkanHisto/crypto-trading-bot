@@ -202,6 +202,27 @@ def test_two_step_takes_half_at_target_and_runner_falls_back_to_entry():
     assert t["exits"][1][1] == pytest.approx(t["entry"])
 
 
+def test_runner_lock_keeps_half_of_the_way_to_the_target_for_the_runner():
+    closes, wicks = _retest_then([104.0, 90.0])
+    two = replace(PLAIN, trail_band=False, tp_r_cap=1.0, two_step=True, runner_lock=0.5)
+    sd = symbol_from_5m("TEST", make_5m(closes, wicks))
+    t = run_stream(sd, "15m", two, record=True)[0][0]
+    assert t["reason"] == "LOCK"
+    assert t["exits"][1][1] == pytest.approx((t["entry"] + t["target"]) / 2)
+    assert t["r_gross"] == pytest.approx(0.75)  # +1R on half, +0.5R on the other half
+
+
+def test_runner_trail_tight_follows_the_entry_band_like_the_first_half():
+    closes, wicks = _retest_then([104.0] * 30 + [90.0])
+    wide = replace(PLAIN, two_step=True, two_step_tp=False)
+    sd = symbol_from_5m("TEST", make_5m(closes, wicks))
+    a = run_stream(sd, "15m", wide, record=True)[0][0]
+    b = run_stream(sd, "15m", replace(wide, runner_trail="tight"), record=True)[0][0]
+    assert b["exits"][0][1] == pytest.approx(b["exits"][1][1])  # both halves share one stop
+    assert b["exits"][1][1] >= a["exits"][1][1]  # never looser than the wide trail
+    assert b["exits"][0][1] == pytest.approx(a["exits"][0][1])  # first half unchanged
+
+
 def test_two_step_initial_stop_closes_whole_position():
     closes, wicks = _retest_then([90.0])
     _, trades, _ = run(closes, wicks, replace(PLAIN, two_step=True, be_trigger_r=1e9))

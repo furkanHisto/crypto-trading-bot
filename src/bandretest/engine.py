@@ -106,6 +106,13 @@ class Params:
     # Both halves share the initial stop and move to the entry at ``be_trigger_r``.
     two_step: bool = False
     two_step_tp: bool = True  # False: the first half has no target either, only the trail
+    # Runner of the two-step exit. "wide": trail behind the higher-timeframe band (above).
+    # "tight": trail behind the entry-timeframe band, like the first half, but without target.
+    runner_trail: str = "wide"
+    # Once the first half has left at the target, the runner's stop is at least this share of
+    # the way from the entry to that target (0 = off: it stays at the entry until the trail
+    # passes it).
+    runner_lock: float = 0.0
     # "band": the exits above. "structural": break-even after a close at ``st_be_r`` R
     # (entry plus a fee buffer), half out at ``st_partial_r`` R, then the stop trails behind
     # the last confirmed swing low/high of the entry timeframe minus/plus an ATR buffer, and
@@ -564,6 +571,7 @@ def run_stream(
         kind1 = kind2 = "SL"
         fr1 = fr2 = 0.5
         be_done = False
+        lock_px: float | None = None
         if not p.two_step_tp:
             target = None
         parts: list[tuple[float, float, bool, int]] = []
@@ -593,6 +601,8 @@ def run_stream(
                     xh[q] >= target if d == 1 else xl[q] <= target
                 ):
                     parts.append((fr1, target, False, t_q))
+                    if p.runner_lock > 0:
+                        lock_px = fill + p.runner_lock * (target - fill)
                     fr1, reason, exit_q, target = 0.0, "TP", q, None
                     to_be = True
                 if not be_done and (
@@ -610,6 +620,11 @@ def run_stream(
                         stop2, kind2, changed = fill, "BE", True
                     if changed:
                         stops.append((t_q, stop1, stop2))
+                if lock_px is not None and fr2 > 0:
+                    if (lock_px - stop2) * d > 0:
+                        stop2, kind2 = lock_px, "LOCK"
+                        stops.append((t_q, stop1, stop2))
+                    lock_px = None
             if fr1 + fr2 == 0:
                 break
             if be_done and p.trail_band:
@@ -620,7 +635,7 @@ def run_stream(
                     stop1, kind1, changed = tight, "TRAIL", True
                 if fr2 > 0 and k + 1 < n:
                     wide = tight
-                    hi = h_idx[k + 1]
+                    hi = h_idx[k + 1] if p.runner_trail == "wide" else -1
                     if hi >= 0 and not math.isnan(h_far[hi]):
                         hw = float(h_far[hi]) * (1.0 - d * p.sl_buffer_pct)
                         wide = min(tight, hw) if d == 1 else max(tight, hw)

@@ -345,6 +345,9 @@ def _resolve(x: TFData, q0: int, d: int, fill: float, dist: float, hit0: bool,
         fb = np.searchsorted(fund_ns, x.close_ns[out_q], side="right")
         funding = -d * fill * float(fund_cum[fb] - fund_cum[fa])
         res[f"r_t{r_mult:g}"] = (d * (out_px - fill) - cost + funding) / dist
+        if r_mult == 2.0:
+            res["sl"], res["tp_t2"] = sl, tp
+            res["exit_ns_t2"], res["exit_px_t2"] = int(x.close_ns[out_q]), float(out_px)
     return res
 
 
@@ -379,7 +382,7 @@ def _swing_trades(args: tuple[str, str]) -> pd.DataFrame:
             if di < 20 or np.isnan(atr[di]) or atr[di] < 0.005 * price:
                 continue
             base = {"symbol": symbol, "levels": sname, "level": float(price), "is_high": bool(is_high),
-                    "side_1d": int(ctx.side[di])}
+                    "side_1d": int(ctx.side[di]), "confirmed_ns": int(t0)}
             for mode, sign, cost in (("fade", -1, 0.0002), ("break", 1, 0.0009)):
                 d = sign if is_high else -sign
                 fill = float(price)

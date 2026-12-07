@@ -483,3 +483,21 @@ toe ≥ 1,5 ATR van gisteren is.
 28. De top/bodem-test gebruikt vaste doelen in R, geen bekende zones als doel.
 29. Vierde testronde op dezelfde data: de kans op een toevalstreffer neemt toe.
 
+## 13. Uitstapvarianten (toegevoegd op 2026-12-07)
+
+Code: `scripts/research/exit_variants.py`; uitkomsten in `docs/STRATEGIE.md`, hoofdstuk
+"Uitstappen". Twee nieuwe parameters in `simulate_two_step`: `runner_lock` (stop van de
+tweede helft naar een deel van de afstand instap–doel zodra de eerste helft op het doel is
+gesloten; geldt vanaf de volgende 5m-candle) en `runner_trail="tight"` (tweede helft volgt
+de band van de instap-timeframe). Bestaande varianten geven exact dezelfde trades.
+
+Zwakke punten:
+
+30. De varianten hebben niet exact dezelfde trades: er is één positie tegelijk per
+    timeframe, dus een trade die korter duurt laat meer nieuwe trades toe. De gemiddelden
+    per trade zijn daardoor niet volledig gepaard.
+31. "Vast doel 2 R" laat trades zonder bekend doel ook op 2 R sluiten; bij de andere
+    varianten lopen die door op de meeschuivende stop.
+32. Het beste cijfer (5m na dagdoorbraak, vast 2 R, BTC + ETH: +0,21 R) is gekozen uit
+    5 varianten × 6 opzetten en komt bij de 12 andere munten niet terug (+0,02 R).
+

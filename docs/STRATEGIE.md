@@ -778,21 +778,22 @@ Bij de 13 andere munten is elk verschil hooguit 0,09 R.
 
 ### Voorbeelden (`docs/voorbeelden/`)
 
-Gekozen met een vaste regel (eerste trade na de doorbraak, laatste winnende, laatste
-verliezende), niet op het oog.
+Voor BTC en ETH, gekozen met een vaste regel (de situatie van de foto, of de laatste), niet
+op het oog. Elke figuur heeft bovenaan een overzicht en onderaan de trade zelf; onder de
+titel staan instap, stop, doel en uitstap met datum en tijd in UTC (en Belgische/
+Nederlandse tijd). Koersen zijn van Binance-perp (`BTCUSDT.P`, `ETHUSDT.P` op TradingView).
 
-1. `1_situatie_28-feb-2022.png`: de grote groene dagcandle van 28 februari 2022. De bot
-   stapte de volgende ochtend op 5m long in op 43.238 (stop 42.374, doel 44.777): helft
-   op het doel eruit, rest op de instapprijs, +0,8 R. Op 4 maart brak de dagkaart weer
-   omlaag en volgden shorts met wisselend resultaat. Een trade op de dag-retest nam de bot
-   daar niet: hij zat nog short vanaf 30 november 2021 (+7,1 R, gesloten op 28 maart).
-2. `2_situatie_1-okt-2021.png`: 1 oktober 2021. Instap op 5m dezelfde dag om 14:15 UTC op
-   47.218, +0,2 R; daarna +0,9 R (5 okt) en −1,1 R (6 okt). De dag-retest kwam pas op
-   27 oktober (26 candles na de doorbraak, dus alleen zonder limiet): +0,9 R.
-3. `3_goed_en_slecht_5m.png`: laatste winnende (23 jan 2026, short, +1,0 R) en laatste
-   verliezende (2 aug 2026, short, −1,0 R) 5m-trade van deze opzet.
-4. `4_dag-retest_laatste_trades.png`: de laatste drie trades op de dag-retest (okt 2026):
-   −1,0 R, −1,1 R, +1,0 R.
+* `a1_`, `a2_`: de twee situaties van de foto's (28 feb 2022 en 1 okt 2021). De
+  doorbraakdag is als gekleurde strook getekend op de dagkaart én op de 5m-kaart.
+* `b1_`, `b2_`: laatste winnende en laatste verliezende 5m-trade na een grote
+  dagdoorbraak, per munt.
+* `c_`: de laatste lokale top en bodem (zigzag 2 ATR) waar de prijs binnen 150 dagen op
+  terugkwam, met de trade ertegenin (stop 0,5 ATR, doel 2 R) en in tekst wat meegaan met
+  de doorbraak gaf. Dit is de test uit punt 3; de bot handelt dit niet in de hoofdstrategie.
+* `d_`: de laatste 1h-trade waarvan het doel de rand van een weekzone was en die dat doel
+  haalde. Weekzones gebruikt de bot als doel en als filter (geen long vlak onder een zone,
+  geen short vlak erboven), niet als instap. BTC 1h: 40 trades met een weekzone als doel,
+  12 keer gehaald, gemiddeld +0,18 R; ETH: 71 trades, 18 keer gehaald, +0,04 R.
 
 ### Samengevat
 
@@ -806,6 +807,54 @@ verliezende), niet op het oog.
 * Dit is de vierde ronde tests op dezelfde zeven jaar data. Hoe meer varianten, hoe groter
   de kans dat er één toevallig goed uitkomt. Een BTC-plusje van 60 trades telt daarom niet
   als bewijs; alleen een papieren test vooruit in de tijd kan dat geven.
+
+## Uitstappen: valt de winst terug naar nul? (getest op 2026-12-07)
+
+Script: `scripts/research/exit_variants.py`. Aanleiding: op de grafiek leek de stop eerst
+mee omhoog te gaan en daarna terug te vallen naar de instapprijs. Dat zijn twee aparte
+stops. De positie wordt in twee helften gesloten: helft 1 gaat eruit op het doel (of op een
+strakke meeschuivende stop achter de band van de instap-timeframe); helft 2 krijgt vanaf
++1 R de stop op de instapprijs en schuift daarna pas mee achter de band van een hogere
+timeframe. Een stop gaat in de simulator nooit achteruit.
+
+De klacht klopt wel voor helft 2: die eindigt vaak op de instapprijs. Zo eindigen trades nu
+(BTC + ETH): 40–54% op de eerste stop-loss, 16–34% op de instapprijs, 12–34% op een
+meeschuivende stop.
+
+Vijf manieren van uitstappen op dezelfde instappen (gemiddeld per trade in R na kosten):
+
+| BTC + ETH | nu (twee helften) | alles op het doel | rest 50% vastzetten | rest strakke trail | vast doel 2 R, stop blijft |
+|---|---|---|---|---|---|
+| 5m na grote dagdoorbraak | +0,06 | +0,10 | +0,07 | +0,09 | **+0,21** (−0,00..+0,41) |
+| 5m | −0,06 | −0,05 | −0,06 | −0,06 | −0,06 |
+| 15m | −0,03 | −0,03 | −0,03 | −0,04 | −0,07 |
+| 1h | −0,03 | −0,05 | −0,03 | −0,02 | −0,10 |
+| 4h | −0,02 | −0,12 | 0,00 | −0,07 | −0,15 |
+| 1d | **+0,44** | −0,01 | −0,03 | −0,04 | −0,09 |
+
+| 12 andere munten | nu | alles op het doel | rest 50% vastzetten | rest strakke trail | vast doel 2 R |
+|---|---|---|---|---|---|
+| 5m na grote dagdoorbraak | −0,01 | +0,02 | −0,01 | +0,02 | +0,02 |
+| 5m | −0,05 | −0,04 | −0,05 | −0,05 | −0,04 |
+| 15m | −0,05 | −0,04 | −0,05 | −0,05 | −0,03 |
+| 1h | +0,02 | −0,02 | 0,00 | −0,01 | 0,00 |
+| 4h | +0,07 | −0,03 | +0,03 | +0,04 | 0,00 |
+| 1d | **+0,54** | +0,05 | +0,38 | +0,21 | +0,04 |
+
+"Rest 50% vastzetten": zodra helft 1 op het doel is gesloten, gaat de stop van helft 2 naar
+halverwege instap en doel (`runner_lock=0.5`). "Rest strakke trail": helft 2 volgt de band
+van de instap-timeframe (`runner_trail="tight"`).
+
+* Op 5m, 15m en 1h maakt de manier van uitstappen bijna niets uit: alles ligt tussen −0,10
+  en +0,02 R. Een andere stop verdeelt hetzelfde resultaat anders (meer kleine winsten of
+  minder grote), maar maakt het gemiddelde niet beter. Het probleem zit daar in de
+  instappen, niet in de stop.
+* Op 4h en vooral 1d is de ruime tweede helft juist waar de winst vandaan komt (de enkele
+  lange trend). Die strakker zetten kost daar het meeste.
+* Alleen bij "5m na een grote dagdoorbraak" doet een simpel vast doel van 2 R met een stop
+  die blijft staan het beter bij BTC + ETH (+0,21 R, 42% winnend, 192 trades). De marge
+  raakt nul en bij de 12 andere munten is het +0,02 R. Geen bewijs, wel de beste kandidaat
+  voor een papieren test.
 
 ## Opnieuw draaien
 
