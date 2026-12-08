@@ -1,6 +1,6 @@
 # Papieren test trendstrategie
 
-Stand na de dagcandle van **2026-12-06** (gesloten om 00:00 UTC de dag erna). Bijgewerkt op 2026-12-07 13:32 UTC.
+Stand na de dagcandle van **2026-12-07** (gesloten om 00:00 UTC de dag erna). Bijgewerkt op 2026-12-08 12:41 UTC.
 
 Dit is een test op papier: er worden geen orders geplaatst en er is geen echt geld mee gemoeid.
 
@@ -13,8 +13,6 @@ Dit is een test op papier: er worden geen orders geplaatst en er is geen echt ge
 | Nu, met open posities op de laatste slotkoers | $10.000 (+0,0%) |
 | Risico per trade | 0,5% van de rekening |
 | Munten | 26 |
-
-De test begint op 2026-12-08. Tot die dag gebeurt er niets.
 
 ## Nieuwe signalen
 
@@ -32,14 +30,14 @@ Nog geen.
 
 | Munt | Kant | Slotkoers | Signaal bij slot voorbij | Nog te gaan |
 |---|---|---|---|---|
-| TRXUSDT | short | 0,264 | 0,2537 | 3,9% |
-| LINKUSDT | short | 7,54 | 6,86 | 9,1% |
-| KAVAUSDT | short | 0,02198 | 0,01988 | 9,6% |
-| LTCUSDT | short | 34,69 | 31,01 | 10,6% |
-| DOTUSDT | short | 0,5219 | 0,4593 | 12,0% |
-| CRVUSDT | short | 0,1283 | 0,1128 | 12,1% |
-| BTCUSDT | short | 46.404 | 40.797 | 12,1% |
-| AVAXUSDT | short | 5,67 | 4,98 | 12,1% |
+| TRXUSDT | short | 0,2658 | 0,2537 | 4,6% |
+| LINKUSDT | short | 7,41 | 6,86 | 7,5% |
+| ZECUSDT | short | 740,25 | 662,49 | 10,5% |
+| KAVAUSDT | short | 0,02222 | 0,01988 | 10,5% |
+| AVAXUSDT | short | 5,57 | 4,98 | 10,6% |
+| FILUSDT | short | 0,4027 | 0,3588 | 10,9% |
+| LTCUSDT | short | 35,03 | 31,01 | 11,5% |
+| BNBUSDT | short | 450,32 | 398,55 | 11,5% |
 
 ## Opmerkingen
 
