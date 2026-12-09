@@ -221,6 +221,7 @@ def legend(fig, items: list[str]) -> None:
         "stop1": Line2D([], [], color=STOP, linewidth=2, label="Stop-loss"),
         "stop2": Line2D([], [], color=STOP, linewidth=1.6, linestyle=(0, (4, 2)), label="Stop-loss helft 2 (aparte, ruimere stop)"),
         "target": Line2D([], [], color=INK, linewidth=1.2, linestyle=(0, (1, 2)), label="Doel"),
+        "mid": Line2D([], [], color=MUTED, linewidth=1.0, linestyle=(0, (4, 2)), label="Midden van de band"),
     }
     fig.legend(handles=[lib[i] for i in items], loc="lower center", ncol=3, frameon=False,
                fontsize=9, labelcolor=INK)

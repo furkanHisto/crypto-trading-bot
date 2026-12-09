@@ -524,3 +524,29 @@ Zwakke punten:
     100.000 op 9 sep 2026). Dat is waarschijnlijk meer dan een mens zou tekenen; de
     zone-filter en het "dichtste doel" hangen daar sterk van af.
 36. `swing_doel` op 1d: winstpercentage 21–24%, de 5 beste trades zijn 630 van de 987 R.
+
+## 15. Instap in het midden van de band, stop die de prijs volgt (toegevoegd op 2026-12-09)
+
+Code: `scripts/research/entry_stop_variants.py`; uitkomsten in `docs/STRATEGIE.md`, hoofdstuk
+"Instap in het midden van de band"; een korte, losse versie voor controle staat in
+`docs/VRAAG_AAN_GEMINI.md`.
+
+Nieuw in de simulator (bestaande varianten geven exact dezelfde trades):
+
+* `entry_depth` (0 = rand, 0,5 = midden): het instapniveau schuift dit deel van de
+  bandbreedte de band in; een retest telt pas als de prijs dat niveau raakt.
+* `peak_trail_r`: zodra `be_trigger_r` is gehaald, volgt de stop van elk open deel de
+  hoogste high (long) of laagste low (short) sinds de instap op dit aantal R afstand. De
+  stop wordt bijgewerkt na elke gesloten 5m-candle en geldt vanaf de volgende.
+
+Zwakke punten:
+
+37. Zevende testronde op dezelfde data.
+38. De varianten hebben niet dezelfde trades: een trade die eerder sluit laat meer nieuwe
+    trades toe (bij *volg* 30–150% meer trades). Gemiddelden per trade zijn niet gepaard.
+39. Limietorder in het midden: gevuld zodra de low van een 5m-candle het niveau raakt
+    (geen wachtrij, geen gedeeltelijke vulling).
+40. Bij *midden* op de dagkaart is de stop korter, dus 1R is een kleinere prijsbeweging;
+    resultaten in R zijn vergelijkbaar bij vast risico per trade, niet in procenten.
+41. `be_2R` lijkt overal iets beter, maar geen enkel verschil valt buiten de 95%-marge.
+

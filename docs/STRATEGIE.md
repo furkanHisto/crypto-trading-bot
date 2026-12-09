@@ -951,6 +951,57 @@ erna (`scripts/research/big_break.py`), gemiddeld per trade in R:
 * Het zijn weinig gebeurtenissen (BTC 16, ETH 10 in zeven jaar) en bij de 12 andere munten
   is er niets te zien. Dit is de sterkste kandidaat tot nu toe, geen bewijs.
 
+## Instap in het midden van de band en een stop die de prijs volgt (getest op 2026-12-09)
+
+Twee vragen: (1) de bot stapt in zodra de prijs de band raakt — wat als hij pas instapt in
+het **midden** van de band? (2) veel trades eindigen op de instapprijs — kan de stop de
+prijs beter volgen? Code: `scripts/research/entry_stop_variants.py`.
+
+**Instap**: *rand* = limietorder op de dichtste rand van de band (zoals het was); *midden* =
+limietorder halverwege de band (`entry_depth=0.5`); raakt de prijs alleen de rand, dan is er
+geen trade. De eerste stop wordt op dezelfde manier bepaald.
+
+**Stop** (eerste stop en doel zijn overal gelijk):
+
+* *nu*: bij +1R naar de instap, daarna achter de band.
+* *volg 1R*: zoals nu, en vanaf +1R volgt de stop ook de beste prijs op 1R afstand
+  (`peak_trail_r=1`): bij +1,5R staat hij op +0,5R, bij +2R op +1R.
+* *volg 0,5R*: hetzelfde op 0,5R afstand: bij +1R springt de stop naar +0,5R.
+* *later*: de stop gaat pas bij +2R naar de instap in plaats van bij +1R (`be_trigger_r=2`).
+
+Gemiddeld resultaat per trade in R, BTC + ETH (tussen haakjes de 12 andere munten):
+
+| Opzet | rand, nu | midden, nu | rand, volg 1R | rand, volg 0,5R | rand, later |
+|---|---|---|---|---|---|
+| 5m | −0,06 (−0,05) | −0,06 (−0,04) | −0,06 (−0,05) | −0,06 (−0,05) | −0,06 (−0,04) |
+| 15m | −0,03 (−0,05) | −0,03 (−0,06) | −0,04 (−0,05) | −0,04 (−0,05) | −0,02 (−0,05) |
+| 1h | −0,03 (+0,02) | −0,04 (0,00) | −0,06 (−0,03) | −0,07 (−0,04) | −0,07 (+0,04) |
+| 4h | −0,02 (+0,07) | −0,03 (+0,10) | −0,11 (−0,02) | −0,09 (−0,03) | +0,01 (+0,11) |
+| 1d | +0,44 (+0,54) | +0,37 (+0,40) | −0,08 (+0,04) | −0,02 (+0,01) | +0,48 (+0,69) |
+| 1d, grote dagtop als doel | +0,94 (+0,54) | +0,39 (+0,48) | −0,03 (+0,04) | 0,00 (+0,01) | +0,98 (+0,66) |
+| 5m na echt grote dagdoorbraak | +0,21 (−0,06) | +0,31 (+0,06) | +0,25 (+0,02) | +0,21 (0,00) | +0,41 (−0,03) |
+| 15m na echt grote dagdoorbraak | +0,30 (−0,10) | +0,44 (−0,09) | +0,28 (+0,03) | +0,24 (+0,02) | +0,39 (−0,09) |
+
+Hoe de trades eindigen (BTC + ETH, rand): met *nu* eindigt 16% (5m) tot 34% (4h, 1d) op de
+instapprijs en ongeveer de helft op de eerste stop. Met *volg* eindigt niets meer op de
+instapprijs: de helft sluit met winst op de volgende stop, de andere helft op de eerste
+stop. Het winstpercentage gaat naar ongeveer 50%, maar de winsten zijn klein.
+
+* **Midden van de band**: op 5m, 15m, 1h en 4h maakt het geen verschil (de band is daar
+  smal: op 5m scheelt het enkele dollars per BTC). Op de dagkaart is het slechter: de stop
+  staat dichter bij de instap en wordt vaker geraakt (winstpercentage 24% → 19%). Alleen na
+  een echt grote dagdoorbraak is het iets beter, binnen de foutmarge.
+* **Stop die de prijs volgt**: doet precies wat gevraagd is (geen trades meer terug op de
+  instap), maar het gemiddelde wordt er niet beter van, en op 4h en 1d verdwijnt de winst
+  (+0,44 → −0,08; +0,94 → −0,03). De grote trends die daar het geld verdienen worden er na
+  een paar uur uit gestopt. Voorbeeld: `g2_BTC_grootste_dagwinnaar.png` (+16,7R wordt
+  +0,2R).
+* **Later naar de instap** (pas bij +2R): overal gelijk of iets beter dan nu op 4h, 1d en na
+  een grote doorbraak. De verschillen vallen binnen de foutmarge; het is een aanwijzing dat
+  de stop eerder te vroeg dan te laat naar de instap gaat.
+* Voorbeelden: `docs/voorbeelden/g1…g5`. In `g3` (foto 1 van de gebruiker) is het voorstel
+  beter: +1,3R in plaats van +0,8R.
+
 ## Opnieuw draaien
 
 ```bash

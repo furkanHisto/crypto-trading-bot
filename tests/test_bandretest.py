@@ -490,3 +490,33 @@ def test_target_levels_day_and_swing_only_use_daily_tops_and_bottoms_as_target()
     kinds_swing = {t["target_kind"] for t in run_stream(sd, "15m", replace(PLAIN, target_levels="swing"))[0]}
     assert "swing_1d" in kinds_swing
     assert kinds_swing <= {"swing_1d", ""}
+
+
+def test_entry_depth_half_fills_in_the_middle_of_the_band_and_ignores_a_shallow_touch():
+    closes = base_path() + [103.0, 103.0]
+    j = len(closes) - 2
+    sd = symbol_from_5m("TEST", make_5m(closes))
+    e = sd.tfs["15m"]
+    mid = (e.upper[j - 1] + e.lower[j - 1]) / 2
+    shallow = {j: {"low": (e.upper[j - 1] + mid) / 2}}  # touches the edge, not the middle
+    deep = {j: {"low": mid - 0.01}}
+    half = replace(PLAIN, entry_depth=0.5)
+    assert len(run(closes, shallow, PLAIN)[1]) == 1
+    assert run(closes, shallow, half)[1] == []
+    t = run(closes, deep, half)[1][0]
+    assert t["entry"] == pytest.approx(mid)
+    assert t["sl"] < t["entry"]
+
+
+def test_peak_trail_follows_the_best_price_and_keeps_profit_when_price_falls_back():
+    closes, wicks = _retest_then([104.0, 106.0, 90.0])
+    flat = replace(PLAIN, trail_band=False, sl_min_pct=0.02, sl_max_pct=0.02)
+    sd = symbol_from_5m("TEST", make_5m(closes, wicks))
+    old = run_stream(sd, "15m", flat, record=True)[0][0]
+    new = run_stream(sd, "15m", replace(flat, peak_trail_r=1.0), record=True)[0][0]
+    dist = old["entry"] - old["sl"]
+    assert old["reason"] == "BE" and old["r_gross"] == pytest.approx(0.0)
+    assert new["reason"] == "PEAK"
+    assert new["exit_price"] == pytest.approx(106.0 - dist)  # 1R behind the highest price
+    moves = [s[1] for s in new["stops"]]
+    assert moves == sorted(moves)  # the stop never moves backwards

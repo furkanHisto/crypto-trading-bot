@@ -67,6 +67,10 @@ class Params:
     # "close_in": only a candle that CLOSES inside the band counts as a retest (a wick alone
     #          does not); market entry at the open of the next candle.
     entry_mode: str = "touch"
+    # How deep into the band price must come back before the retest counts and the order
+    # fills, as a share of the band's width: 0 = the near edge (first touch), 0.5 = the
+    # middle of the band, 1 = the far edge. The band is the one of the last closed candle.
+    entry_depth: float = 0.0
     sl_buffer_pct: float = 0.001  # stop this far beyond the far side of the band
     sl_max_pct: float = 0.01  # stop never further than this from entry
     sl_min_pct: float = 0.0  # stop never closer than this to entry (0 = off)
@@ -131,6 +135,11 @@ class Params:
     st_climax_atr_dist: float = 3.0
     st_climax_trail_atr: float = 1.5
     be_trigger_r: float = 1.0
+    # Trailing stop behind the best price: once the trade has reached ``be_trigger_r``, the
+    # stop of every open part follows the highest high (long) or lowest low (short) since
+    # the entry at this many R distance, whenever that is tighter than its other stops. It
+    # is moved after each closed 5m candle and never backwards (0 = off).
+    peak_trail_r: float = 0.0
     trail_band: bool = True
     htf_inside_filter: bool = True
     zone_filter: bool = True
@@ -524,6 +533,7 @@ def run_stream(
             return simulate_two_step(j, q0, d, fill, sl, dist, target, intrabar)
         stop, stop_kind = sl, "SL"
         be_done = False
+        best = fill
         remaining = 1.0
         parts: list[tuple[float, float, bool, int]] = []
         stops = [(x_open_ns[q0], sl, sl)]
@@ -573,6 +583,12 @@ def run_stream(
                     if (fill - stop) * d > 0:
                         stop, stop_kind = fill, "BE"
                         stops.append((t_q, stop, stop))
+                if p.peak_trail_r > 0:
+                    best = max(best, xh[q]) if d == 1 else min(best, xl[q])
+                    peak = best - d * p.peak_trail_r * dist
+                    if be_done and (peak - stop) * d > 0:
+                        stop, stop_kind = peak, "PEAK"
+                        stops.append((t_q, stop, stop))
             if done:
                 break
             if be_done and p.trail_band:
@@ -596,6 +612,7 @@ def run_stream(
         kind1 = kind2 = "SL"
         fr1 = fr2 = 0.5
         be_done = False
+        best = fill
         lock_px: float | None = None
         if not p.two_step_tp:
             target = None
@@ -650,6 +667,17 @@ def run_stream(
                         stop2, kind2 = lock_px, "LOCK"
                         stops.append((t_q, stop1, stop2))
                     lock_px = None
+                if p.peak_trail_r > 0:
+                    best = max(best, xh[q]) if d == 1 else min(best, xl[q])
+                    peak = best - d * p.peak_trail_r * dist
+                    if be_done:
+                        changed = False
+                        if fr1 > 0 and (peak - stop1) * d > 0:
+                            stop1, kind1, changed = peak, "PEAK", True
+                        if fr2 > 0 and (peak - stop2) * d > 0:
+                            stop2, kind2, changed = peak, "PEAK", True
+                        if changed:
+                            stops.append((t_q, stop1, stop2))
             if fr1 + fr2 == 0:
                 break
             if be_done and p.trail_band:
@@ -785,6 +813,8 @@ def run_stream(
         if setup_dir != 0 and p.entry_mode != "close_in":
             d = setup_dir
             lim = up_prev if d == 1 else lo_prev
+            if p.entry_depth > 0:
+                lim -= d * p.entry_depth * (up_prev - lo_prev)
             touched = el[j] <= lim if d == 1 else eh[j] >= lim
             if touched:
                 if armed:
