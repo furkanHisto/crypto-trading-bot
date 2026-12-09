@@ -39,6 +39,7 @@ Usage:
     python scripts/research/entry_stop_variants.py report --trades trades.csv
     python scripts/research/entry_stop_variants.py plot --out docs/voorbeelden
     python scripts/research/entry_stop_variants.py plot-hot --out docs/voorbeelden
+    python scripts/research/entry_stop_variants.py plot-trades --setup "5m groot 24u" --out docs/voorbeelden
 """
 
 from __future__ import annotations
@@ -337,6 +338,66 @@ def cmd_plot_hot(a: argparse.Namespace) -> None:
         print(out / f"{name}.png")
 
 
+def cmd_plot_trades(a: argparse.Namespace) -> None:
+    """One chart per trade: the most recent trades of a setup, whatever their result."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    from scripts.plot_bandretest import MUTED, _ts
+    from scripts.research.plot_setup_examples import (
+        DAY,
+        HOUR,
+        candles,
+        draw_trade,
+        limits,
+        save,
+        style,
+        time_axis,
+        trade_info,
+        window,
+    )
+
+    out = Path(a.out)
+    tf, _, gate_key = SETUPS[a.setup]
+    rows = []
+    loaded = {}
+    for symbol in a.symbols.split(","):
+        sd = loaded[symbol] = load_symbol(a.data_dir, symbol)
+        gate = build_gates(sd, day_ctx(sd.tfs["1d"]), tf)[gate_key] if gate_key else None
+        df = trades_frame(run_stream(sd, tf, variant(a.setup, a.entry, a.stop), gate=gate, record=True)[0])
+        df["symbol"] = symbol
+        rows.append(df)
+    df = pd.concat(rows, ignore_index=True).sort_values("entry_time").tail(a.last)
+    print(f"{a.setup}: {len(df)} trades, sum {df.r_net.sum():+.1f}R")
+    for n, t in enumerate(df.to_dict("records"), start=1):
+        e = loaded[t["symbol"]].tfs[tf]
+        first, last_exit = t["entry_time"], t["exit_time"]
+        if tf == "1d":
+            za, zb = first - 45 * DAY, min(last_exit + 10 * DAY, first + 200 * DAY)
+        else:
+            za, zb = first - 10 * HOUR, min(last_exit + 3 * HOUR, first + 70 * HOUR)
+        idx = window(e, za, zb)
+        fig, ax = plt.subplots(figsize=(15, 7.4), dpi=150)
+        x = candles(ax, e, idx)
+        ax.plot(x, (e.upper[idx] + e.lower[idx]) / 2, color=MUTED, linewidth=1.0, linestyle=(0, (4, 2)), zorder=3)
+        last = _ts(int(e.close_ns[idx[-1]]))
+        limits(ax, e, idx, draw_trade(ax, t, last, two_step=True))
+        info = trade_info(t, True)
+        if t["exit_time"] > last:
+            info += " (uitstap valt buiten de grafiek)"
+        ax.set_xlim(x[0] - (x[1] - x[0]), x[-1] + (x[1] - x[0]))
+        time_axis(ax, x[0], x[-1])
+        coin = t["symbol"].replace("USDT", "")
+        side = "long" if t["dir"] == 1 else "short"
+        style(ax, f"{coin} {side} — {a.title} ({'dagkaart' if tf == '1d' else tf}, Binance-perp)\n"
+                  f"{ENTRY_TXT[a.entry]}; {STOP_TXT[a.stop]}", info)
+        name = f"{a.prefix}{n:02d}_{coin}_{tf}_{first:%Y-%m-%d}"
+        save(fig, out, name, ["band", "mid", "entry", "exit", "target", "stop", "stop2"])
+        print(f"  {name}  {side:5s} {t['r_net']:+.2f}R  {t['reason']}")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -353,6 +414,17 @@ def main() -> None:
     h.add_argument("--out", required=True)
     h.add_argument("--stop", default="na_tp_midden")
     h.set_defaults(func=cmd_plot_hot)
+    t = sub.add_parser("plot-trades")
+    t.add_argument("--data-dir", default="data/binance")
+    t.add_argument("--out", required=True)
+    t.add_argument("--setup", required=True, choices=list(SETUPS))
+    t.add_argument("--entry", default="rand", choices=list(ENTRIES))
+    t.add_argument("--stop", default="na_tp_midden")
+    t.add_argument("--symbols", default="BTCUSDT,ETHUSDT")
+    t.add_argument("--last", type=int, default=6, help="the most recent N trades")
+    t.add_argument("--prefix", default="j")
+    t.add_argument("--title", default="band-retest")
+    t.set_defaults(func=cmd_plot_trades)
     q = sub.add_parser("report")
     q.add_argument("--trades", required=True)
     q.set_defaults(func=cmd_report)
