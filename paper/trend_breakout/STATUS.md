@@ -1,6 +1,6 @@
 # Papieren test trendstrategie
 
-Stand na de dagcandle van **2026-12-07** (gesloten om 00:00 UTC de dag erna). Bijgewerkt op 2026-12-08 12:41 UTC.
+Stand na de dagcandle van **2026-12-07** (gesloten om 00:00 UTC de dag erna). Bijgewerkt op 2026-12-09 12:40 UTC.
 
 Dit is een test op papier: er worden geen orders geplaatst en er is geen echt geld mee gemoeid.
 
