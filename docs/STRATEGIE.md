@@ -1120,6 +1120,31 @@ Geen vaste richting: soms iets beter, soms iets slechter, alles binnen de foutma
 zones is dus vooral een kwestie van "klopt dit met wat de gebruiker zelf tekent"; het maakt
 de strategie niet aantoonbaar beter of slechter.
 
+## Papieren test van de band-retest (gestart op 2026-12-09)
+
+De gebruiker heeft op 2026-12-09 ja gezegd tegen een test op papier, op nieuwe candles. Er
+worden geen orders geplaatst.
+
+* Script: `scripts/run_bandretest_paper.py`; uitkomst in `paper/band_retest/STATUS.md` en
+  `trades.csv`. Elke dag haalt het de nieuwste gesloten 5m-candles op en speelt het de hele
+  geschiedenis opnieuw af met de vaste regels; dezelfde data geeft altijd dezelfde trades.
+* De regels staan vast sinds 2026-12-09 (`PARAMS_A`, `PARAMS_B`); de test
+  `tests/test_bandretest_paper.py` bewaakt dat ze niet ongemerkt veranderen.
+* **Opzet A — 5m na een echt grote dagcandle**: retest van de 5m-band in de eerste 24 uur
+  nadat de dagbeweging echt groot werd; 50% uit op 1R, 25% op 2R, de rest op het niveau;
+  stop bij 1R naar de instap en daarna in het midden van de band; minder weekzones.
+* **Opzet B — dag-retest**: retest van de dagband met de dichtste grote dagtop of -bodem als
+  doel; eerste helft daar uit, tweede helft met de ruime stop achter de weekband.
+* BTC en ETH zijn de test; de 12 andere munten lopen mee als controle.
+* Geteld wordt vanaf 2026-12-06: de eerste candle die in geen enkele backtest is gebruikt.
+* Wat de backtest gaf, om mee te vergelijken: A op BTC + ETH ongeveer 7 trades per jaar,
+  +0,43R per trade; B op BTC + ETH ongeveer 25 trades per jaar, +0,94R; B op de 12 andere
+  munten ongeveer 221 per jaar, +0,54R.
+* Bij de start stonden er op 9 van de 14 munten nog dag-shorts open uit de daling van
+  oktober–december 2026. Die tellen niet mee, maar zolang ze open staan opent opzet B op
+  die munten geen nieuwe trade.
+* Opzet A levert zo weinig trades dat deze test pas na vele maanden iets zegt.
+
 ## Opnieuw draaien
 
 ```bash
