@@ -1002,6 +1002,61 @@ stop. Het winstpercentage gaat naar ongeveer 50%, maar de winsten zijn klein.
 * Voorbeelden: `docs/voorbeelden/g1…g5`. In `g3` (foto 1 van de gebruiker) is het voorstel
   beter: +1,3R in plaats van +0,8R.
 
+## Stop in het midden van de band na het eerste doel, en 5m alleen zolang het volatiel is (getest op 2026-12-09)
+
+Twee regels van de gebruiker, letterlijk nagebouwd. De volledige tabellen, de denkwijze, de
+kritiek en de vragen voor een controleur staan in `docs/VRAAG_AAN_GEMINI.md`.
+
+**Regel 1 — stop na het eerste doel** (`tp_band_stop=0.5`): zodra de eerste helft op het doel
+is gesloten, gaat de stop van de tweede helft naar het midden van de band van de
+instap-timeframe en schuift hij na elke gesloten candle mee. Hij gaat nooit achteruit.
+
+Gemiddeld R per trade, BTC + ETH (tussen haakjes de 12 andere munten):
+
+| Opzet | stop zoals het was | stop in het midden van de band na het doel |
+|---|---|---|
+| 5m | −0,06 (−0,05) | −0,06 (−0,05) |
+| 15m | −0,03 (−0,05) | −0,04 (−0,04) |
+| 1h | −0,03 (+0,02) | −0,01 (0,00) |
+| 4h | −0,02 (+0,07) | −0,07 (+0,04) |
+| 1d | +0,44 (+0,54) | 0,00 (+0,23) |
+| 1d, grote dagtop als doel | +0,94 (+0,54) | +0,26 (+0,28) |
+| 5m na echt grote dagdoorbraak | +0,21 (−0,06) | +0,30 (0,00) |
+| 15m na echt grote dagdoorbraak | +0,30 (−0,10) | +0,35 (+0,06) |
+
+* Op 5m/15m na een grote doorbraak en op 1h iets beter, binnen de foutmarge.
+* Op 4h en 1d slechter: de vijf beste dagtrades (alle munten) leveren 256R in plaats van
+  630R. De lange trend wordt eerder afgesloten.
+* Het probleem "terug naar de instap" blijft voor trades die het doel nooit halen
+  (14–36% van de trades).
+* Voorbeelden: `docs/voorbeelden/h1…h5`. In `h1` (BTC dag-retest sep 2026) +1,2R in plaats
+  van +0,5R; in `h3` (foto 1) +1,5R in plaats van +0,8R.
+
+**Regel 2 — 5m/15m alleen zolang het volatiel is** (`build_gates`: `big_24h`, `big_hot`,
+`big_24h_hot`). Het oude venster was: de dag van de echt grote dagcandle en de 5 dagen erna.
+Nieuw: alleen de eerste 24 uur nadat de beweging groot werd; of alleen op momenten waarop
+de laatste 2 uur minstens een halve dag-ATR bewogen; of beide.
+
+BTC + ETH, gemiddeld R (aantal trades), stop zoals het was:
+
+| Venster | 5m | 15m |
+|---|---|---|
+| dag van de candle + 5 dagen (oud) | +0,21 (66) | +0,30 (47) |
+| eerste 24 uur | +0,21 (38) | −0,30 (22) |
+| nog in beweging | +0,39 (17) | −0,53 (11) |
+| 24 uur én nog in beweging | +0,50 (11) | −0,90 (7) |
+
+* De regel doet wat gevraagd is: veel minder trades, niets meer in het rustige stuk dagen
+  later (BTC: 80 → 22 → 12 → 5 dagen waarin de bot mag handelen, over zeven jaar).
+* Beter wordt het niet aantoonbaar: bij "eerste 24 uur" is het 5m-gemiddelde gelijk en ligt
+  nul binnen de foutmarge (−0,15 tot +0,64); bij 11–17 trades is er geen marge te geven.
+  De trades in de dagen erna haalden ook ongeveer +0,21R.
+* "Nog in beweging" botst met de retest zelf: die ontstaat als de prijs rustig terugzakt.
+  In beide BTC-voorbeelden blijft er met die regel geen trade over.
+* Op de 12 andere munten ligt geen enkele variant aantoonbaar boven nul.
+* Voorbeelden: `docs/voorbeelden/i1…i3` (alle 5m-trades na één grote dagcandle, drie
+  regels onder elkaar).
+
 ## Opnieuw draaien
 
 ```bash

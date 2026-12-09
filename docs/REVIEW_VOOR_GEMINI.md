@@ -550,3 +550,34 @@ Zwakke punten:
     resultaten in R zijn vergelijkbaar bij vast risico per trade, niet in procenten.
 41. `be_2R` lijkt overal iets beter, maar geen enkel verschil valt buiten de 95%-marge.
 
+## 16. Stop in het midden van de band na het eerste doel; 5m alleen zolang het volatiel is (toegevoegd op 2026-12-09)
+
+Code: `scripts/research/entry_stop_variants.py` (stops `na_tp_midden`, `na_tp_achterkant`;
+opzetten "5m/15m groot 24u", "heet", "24u heet"; commando `plot-hot`) en `build_gates` in
+`scripts/research/btc_setup_score.py`. Uitkomsten, denkwijze en kritiek staan volledig in
+`docs/VRAAG_AAN_GEMINI.md`.
+
+Nieuw in de simulator (bestaande varianten geven exact dezelfde trades):
+
+* `tp_band_stop` (−1 = uit; 0,5 = midden; 1 = verre rand): zodra de eerste helft op het doel
+  is gesloten, volgt de stop van de tweede helft de band van de instap-timeframe op die
+  diepte. Gezet op de band van de laatst gesloten candle, bijgewerkt na elke gesloten
+  candle, nooit achteruit.
+
+Nieuw in `build_gates`:
+
+* `big_24h`: 5m/15m-instappen alleen in de eerste 24 uur na de eerste 5m-slotkoers voorbij
+  de dagband waarop de beweging sinds het slot van gisteren "echt groot" is.
+* `big_hot`: het oude venster (dag + 5 dagen), alleen terwijl de range van de laatste 24
+  gesloten 5m-candles minstens 0,5 × dag-ATR is. `big_24h_hot`: beide.
+
+Zwakke punten:
+
+42. `tp_band_stop` werkt alleen na het eerste doel; trades die het doel niet halen vallen
+    nog steeds terug naar de instap (14–36%).
+43. Op 1d haalt de regel de winst grotendeels weg (+0,44 → 0,00; +0,94 → +0,26): de vijf
+    beste trades leveren 256R in plaats van 630R.
+44. De volatiliteitsregels laten 7 tot 39 trades over op BTC + ETH in zeven jaar. De
+    drempels (24 uur, 2 uur, 0,5 ATR) zijn beredeneerd, niet nagerekend met andere waarden.
+45. "Nog in beweging" op het moment van de instap botst met het wachten op een rustige
+    retest; in de voorbeelden blijft er geen trade over.

@@ -21,6 +21,14 @@ volg_1R   : as nu, and from +1R on the stop also follows the best price at 1R di
             (``peak_trail_r=1``). At +1.5R it stands at +0.5R, at +2R at +1R, and so on.
 volg_0.5R : the same at 0.5R distance: at +1R the stop jumps to +0.5R.
 be_2R     : the stop only goes to the entry at +2R instead of +1R (more room first).
+na_tp_midden    : as nu until the first half has taken its profit at the target; from then
+            on the stop of the second half follows the MIDDLE of the band of the entry
+            timeframe (``tp_band_stop=0.5``), so it never stays below the indicator.
+na_tp_achterkant: the same, but the far edge of that band (``tp_band_stop=1``).
+
+"Only while it is still volatile" (user: no 5m trades in the sideways after the pump):
+"5m groot 24u" trades only the first 24 hours after the move became big, "5m groot heet"
+only while the last 2 hours moved at least half a daily ATR, "24u heet" both.
 
 Setups: the band retest on 5m, 15m, 1h, 4h and 1d as it is; "1d groot doel" (daily retest
 with the big daily top/bottom as target, no zone filter); and "5m groot" / "15m groot"
@@ -30,6 +38,7 @@ Usage:
     python scripts/research/entry_stop_variants.py run --out trades.csv
     python scripts/research/entry_stop_variants.py report --trades trades.csv
     python scripts/research/entry_stop_variants.py plot --out docs/voorbeelden
+    python scripts/research/entry_stop_variants.py plot-hot --out docs/voorbeelden
 """
 
 from __future__ import annotations
@@ -60,6 +69,13 @@ SETUPS: dict[str, tuple[str, Params, str | None]] = {
     "1d groot doel": ("1d", D_SWING, None),
     "5m groot": ("5m", M, "intra_big"),
     "15m groot": ("15m", M, "intra_big"),
+    # Only while it is still volatile (user, 2026-12-09: no 5m trades in the sideways after the pump).
+    "5m groot 24u": ("5m", M, "big_24h"),
+    "5m groot heet": ("5m", M, "big_hot"),
+    "5m groot 24u heet": ("5m", M, "big_24h_hot"),
+    "15m groot 24u": ("15m", M, "big_24h"),
+    "15m groot heet": ("15m", M, "big_hot"),
+    "15m groot 24u heet": ("15m", M, "big_24h_hot"),
 }
 ENTRIES = {"rand": 0.0, "midden": 0.5}
 
@@ -70,6 +86,8 @@ def stops(base: Params) -> dict[str, Params]:
         "volg_1R": replace(base, peak_trail_r=1.0),
         "volg_0.5R": replace(base, peak_trail_r=0.5),
         "be_2R": replace(base, be_trigger_r=2.0),
+        "na_tp_midden": replace(base, tp_band_stop=0.5),
+        "na_tp_achterkant": replace(base, tp_band_stop=1.0),
     }
 
 
@@ -77,15 +95,19 @@ def variant(setup: str, entry: str, stop: str) -> Params:
     return replace(stops(SETUPS[setup][1])[stop], entry_depth=ENTRIES[entry])
 
 
-def _run_symbol(args: tuple[str, str]) -> pd.DataFrame:
-    data_dir, symbol = args
+def _run_symbol(args: tuple[str, str, tuple[str, ...], tuple[str, ...], tuple[str, ...]]) -> pd.DataFrame:
+    data_dir, symbol, only_entries, only_stops, only_setups = args
     sd = load_symbol(data_dir, symbol)
     ctx = day_ctx(sd.tfs["1d"])
     frames = []
     for setup, (tf, base, gate_key) in SETUPS.items():
+        if only_setups and setup not in only_setups:
+            continue
         gate = build_gates(sd, ctx, tf)[gate_key] if gate_key else None
         for entry in ENTRIES:
             for stop in stops(base):
+                if (only_entries and entry not in only_entries) or (only_stops and stop not in only_stops):
+                    continue
                 df = trades_frame(run_stream(sd, tf, variant(setup, entry, stop), gate=gate)[0])
                 if len(df):
                     df["setup"], df["entry_at"], df["stop"] = setup, entry, stop
@@ -95,35 +117,41 @@ def _run_symbol(args: tuple[str, str]) -> pd.DataFrame:
 
 def cmd_run(a: argparse.Namespace) -> None:
     with ProcessPoolExecutor(max_workers=a.workers) as ex:
-        res = list(ex.map(_run_symbol, [(a.data_dir, s) for s in SYMBOLS]))
+        pick = [tuple(x.split(",")) if x else () for x in (a.entries, a.stops, a.setups)]
+        res = list(ex.map(_run_symbol, [(a.data_dir, s, *pick) for s in SYMBOLS]))
     pd.concat(res, ignore_index=True).to_csv(a.out, index=False)
     print(f"wrote {a.out}")
 
 
 def cmd_report(a: argparse.Namespace) -> None:
     df = pd.read_csv(a.trades, parse_dates=["entry_time", "exit_time"])
-    names = list(stops(M))
+    names = [n for n in stops(M) if n in set(df["stop"])]
     for title, mask in (("BTC + ETH", df.symbol.isin(FOCUS)), ("12 other coins", ~df.symbol.isin(FOCUS))):
         print(f"\n===== {title} =====")
         for setup in SETUPS:
+            if setup not in set(df.setup):
+                continue
             print(f"\n{setup}")
             for entry in ENTRIES:
                 for stop in names:
                     d = df[mask & (df.setup == setup) & (df.entry_at == entry) & (df["stop"] == stop)]
                     flat = (d.r_net.abs() < 0.15).mean() if len(d) else 0.0
-                    print(f"  {entry:6s} {stop:9s} {line(d)}  rond nul {100 * flat:3.0f}%")
+                    if len(d):
+                        print(f"  {entry:6s} {stop:16s} {line(d)}  rond nul {100 * flat:3.0f}%")
     print("\nHow trades end (BTC + ETH), share of trades per exit reason:")
     d = df[df.symbol.isin(FOCUS)]
     tab = (d.groupby(["setup", "entry_at", "stop"]).reason.value_counts(normalize=True)
            .unstack().fillna(0).mul(100).round(0))
     print(tab.to_string())
     print("\nAll 14 coins per period, setup x entry x stop (avg R, n):")
-    for setup in ("4h", "1d", "1d groot doel", "5m groot", "15m groot"):
+    for setup in [s for s in SETUPS if s not in ("5m", "15m", "1h")]:
         for entry in ENTRIES:
             for stop in names:
                 d = df[(df.setup == setup) & (df.entry_at == entry) & (df["stop"] == stop)]
+                if not len(d):
+                    continue
                 a_, b_ = d[d.entry_time < "2023-01-01"], d[d.entry_time >= "2023-01-01"]
-                print(f"  {setup:14s} {entry:6s} {stop:9s} 2020-22 {a_.r_net.mean():+.2f} ({len(a_)})"
+                print(f"  {setup:14s} {entry:6s} {stop:16s} 2020-22 {a_.r_net.mean():+.2f} ({len(a_)})"
                       f"   2023+ {b_.r_net.mean():+.2f} ({len(b_)})")
 
 
@@ -135,7 +163,16 @@ CASES = (
     ("g4_BTC_5m_jan-2026", "BTCUSDT", "5m groot", "2026-01-20", "BTC 5m na de grote dagcandle van 20 jan 2026"),
     ("g5_ETH_5m_nov-2026", "ETHUSDT", "5m groot", "2026-11-04", "ETH 5m na de grote dagcandles van 4–5 nov 2026"),
 )
-OLD, NEW = ("rand", "nu"), ("midden", "volg_1R")
+OLD = ("rand", "nu")
+ENTRY_TXT = {"rand": "instap op de rand van de band", "midden": "instap in het midden van de band"}
+STOP_TXT = {
+    "nu": "stop naar de instap bij +1R, daarna achter de band",
+    "volg_1R": "stop volgt vanaf +1R de beste prijs op 1R afstand",
+    "volg_0.5R": "stop volgt vanaf +1R de beste prijs op 0,5R afstand",
+    "be_2R": "stop pas bij +2R naar de instap",
+    "na_tp_midden": "na het eerste doel volgt de stop van helft 2 het midden van de band",
+    "na_tp_achterkant": "na het eerste doel volgt de stop van helft 2 de achterkant van de band",
+}
 
 
 def cmd_plot(a: argparse.Namespace) -> None:
@@ -160,8 +197,10 @@ def cmd_plot(a: argparse.Namespace) -> None:
     )
 
     out = Path(a.out)
+    NEW = (a.entry, a.stop)
     loaded: dict[str, object] = {}
     for name, symbol, setup, day, head in CASES:
+        name = a.prefix + name[1:]
         if symbol not in loaded:
             loaded[symbol] = load_symbol(a.data_dir, symbol)
         sd = loaded[symbol]
@@ -190,10 +229,8 @@ def cmd_plot(a: argparse.Namespace) -> None:
         idx = window(e, za, zb)
         fig, axes = plt.subplots(2, 1, figsize=(15, 14), dpi=150)
         titles = {
-            OLD: "ZOALS HET NU IS — instap op de rand van de band; stop naar de instap bij +1R, "
-                 "daarna achter de band",
-            NEW: "JOUW VOORSTEL — instap in het midden van de band; stop volgt vanaf +1R de beste "
-                 "prijs op 1R afstand",
+            OLD: f"ZOALS HET NU IS — {ENTRY_TXT[OLD[0]]}; {STOP_TXT[OLD[1]]}",
+            NEW: f"JOUW VOORSTEL — {ENTRY_TXT[NEW[0]]}; {STOP_TXT[NEW[1]]}",
         }
         for ax, v in zip(axes, (OLD, NEW)):
             x = candles(ax, e, idx)
@@ -215,6 +252,91 @@ def cmd_plot(a: argparse.Namespace) -> None:
         save(fig, out, name, ["band", "mid", "entry", "exit", "target", "stop", "stop2"])
 
 
+# (file name, symbol, first day of the window, heading)
+HOT_CASES = (
+    ("i1_BTC_5m_jouw_foto_1", "BTCUSDT", "2022-02-28", "BTC na de grote dagcandle van 28 feb 2022 (jouw foto 1)"),
+    ("i2_BTC_5m_jan-2026", "BTCUSDT", "2026-01-20", "BTC na de grote dagcandle van 20 jan 2026"),
+    ("i3_ETH_5m_nov-2026", "ETHUSDT", "2026-11-04", "ETH na de grote dagcandles van 4–5 nov 2026"),
+)
+HOT_ROWS = (
+    ("5m groot", "ZOALS HET WAS — 5m-trades op de dag van de grote candle en de 5 dagen erna"),
+    ("5m groot 24u", "ALLEEN DE EERSTE 24 UUR nadat de beweging groot werd"),
+    ("5m groot heet", "ALLEEN ZOLANG HET NOG BEWEEGT — de laatste 2 uur bewogen minstens een halve dag-ATR"),
+)
+
+
+def cmd_plot_hot(a: argparse.Namespace) -> None:
+    """All 5m trades after one big daily break, under the old rule and the two new ones."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    import numpy as np
+
+    from scripts.plot_bandretest import BREAK, INK, MUTED, _ts
+    from scripts.research.plot_setup_examples import (
+        DAY,
+        HOUR,
+        candles,
+        nl,
+        style,
+        time_axis,
+        window,
+    )
+
+    out = Path(a.out)
+    loaded: dict[str, object] = {}
+    for name, symbol, day, head in HOT_CASES:
+        if symbol not in loaded:
+            loaded[symbol] = load_symbol(a.data_dir, symbol)
+        sd = loaded[symbol]
+        gates = build_gates(sd, day_ctx(sd.tfs["1d"]), "5m")
+        x5, e = sd.tfs["5m"], sd.tfs["1h"]
+        t0 = pd.Timestamp(day, tz="UTC")
+        za, zb = t0 - 6 * HOUR, t0 + 6 * DAY + 6 * HOUR
+        idx = window(e, za, zb)
+        w5 = window(x5, za, zb)
+        fig, axes = plt.subplots(len(HOT_ROWS), 1, figsize=(15, 6.2 * len(HOT_ROWS)), dpi=150)
+        for ax, (setup, title) in zip(axes, HOT_ROWS):
+            gate = gates[SETUPS[setup][2]]
+            x = candles(ax, e, idx)
+            lo, hi = float(e.l[idx].min()), float(e.h[idx].max())
+            ax.set_ylim(lo - (hi - lo) * 0.08, hi + (hi - lo) * 0.14)
+            # Shade the hours in which the bot may open a 5m trade.
+            open_ = gate[w5] != 0
+            edges = np.flatnonzero(np.diff(np.concatenate(([0], open_.astype(int), [0]))))
+            for i0, i1 in zip(edges[::2], edges[1::2]):
+                ax.axvspan(_ts(int(x5.open_ns[w5[i0]])), _ts(int(x5.close_ns[w5[i1 - 1]])),
+                           color=BREAK, alpha=0.13, linewidth=0, zorder=0)
+            df = trades_frame(run_stream(sd, "5m", variant(setup, "rand", a.stop), gate=gate)[0])
+            df = df[(df.entry_time >= za) & (df.entry_time < zb)]
+            for k, t in enumerate(df.itertuples()):
+                end = min(t.exit_time, _ts(int(e.close_ns[idx[-1]])))
+                win = t.r_net > 0
+                ax.plot([t.entry_time, end], [t.entry, t.entry], color=INK, linewidth=1.4, zorder=6)
+                ax.scatter([t.entry_time], [t.entry], marker="^" if t.dir == 1 else "v", s=90,
+                           facecolor=INK if win else "white", edgecolor=INK, linewidth=1.4, zorder=7)
+                ax.annotate(f"{t.r_net:+.1f}R".replace(".", ",").replace("-", "−"), (t.entry_time, t.entry),
+                            xytext=(0, 12 + 13 * (k % 2)), textcoords="offset points", ha="center",
+                            fontsize=9, color=INK, zorder=8,
+                            bbox={"boxstyle": "round,pad=0.2", "fc": "white", "ec": MUTED, "linewidth": 0.6})
+            hours = open_.sum() / 12
+            tot = df.r_net.sum()
+            n_txt = (f"{len(df)} trade{'s' if len(df) != 1 else ''}, samen {tot:+.1f}R".replace(".", ",")
+                     if len(df) else "Geen enkele trade")
+            info = (f"Paars = uren waarin de bot een 5m-trade mag openen ({nl(hours)} uur). {n_txt}.\n"
+                    "Driehoek = instap (gevuld = winst, open = verlies); streep = tot de uitstap. "
+                    "Blauwe band = band van de uurkaart.")
+            ax.set_xlim(x[0] - (x[1] - x[0]), x[-1] + (x[1] - x[0]))
+            time_axis(ax, x[0], x[-1])
+            style(ax, f"{head} — uurcandles, Binance-perp\n{title}", info)
+        fig.tight_layout(h_pad=2.5)
+        out.mkdir(parents=True, exist_ok=True)
+        fig.savefig(out / f"{name}.png", facecolor="white")
+        plt.close(fig)
+        print(out / f"{name}.png")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -222,13 +344,24 @@ def main() -> None:
     r.add_argument("--data-dir", default="data/binance")
     r.add_argument("--out", required=True)
     r.add_argument("--workers", type=int, default=4)
+    r.add_argument("--entries", default="", help="comma list; default: all")
+    r.add_argument("--stops", default="", help="comma list; default: all")
+    r.add_argument("--setups", default="", help="comma list; default: all")
     r.set_defaults(func=cmd_run)
+    h = sub.add_parser("plot-hot")
+    h.add_argument("--data-dir", default="data/binance")
+    h.add_argument("--out", required=True)
+    h.add_argument("--stop", default="na_tp_midden")
+    h.set_defaults(func=cmd_plot_hot)
     q = sub.add_parser("report")
     q.add_argument("--trades", required=True)
     q.set_defaults(func=cmd_report)
     g = sub.add_parser("plot")
     g.add_argument("--data-dir", default="data/binance")
     g.add_argument("--out", required=True)
+    g.add_argument("--entry", default="midden", choices=list(ENTRIES))
+    g.add_argument("--stop", default="volg_1R")
+    g.add_argument("--prefix", default="g", help="first letter of the file names")
     g.set_defaults(func=cmd_plot)
     a = ap.parse_args()
     a.func(a)

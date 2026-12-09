@@ -57,6 +57,13 @@ VOL_MULT = 1.5  # "high volatility": true range of the break candle >= this many
 BIG_QUANTILE = 0.95
 BIG_LOOKBACK = 365
 BIG_ATR = 1.5
+# "Only while it is still volatile": how long after the move became big the lower timeframes
+# may enter, and what counts as "the market is still moving now". A normal 2-hour range is
+# roughly 0.3 daily ATR (square root of 2/24), so 0.5 ATR is clearly more than normal.
+HOUR_NS = 3_600_000_000_000
+BIG_HOURS = 24
+HOT_BARS = 24  # closed 5m candles: the last 2 hours
+HOT_MULT = 0.5
 LOWER_TFS = ("5m", "15m", "1h")
 
 # Lower timeframes: the version checked out-of-sample (fixed 2% stop, exit in two steps).
@@ -153,6 +160,12 @@ def build_gates(sd: SymbolData, ctx: DayCtx, tf: str) -> dict[str, np.ndarray]:
     close_big  : close_any, only when the break candle was "really big" (see BIG_QUANTILE).
     intra_big  : close_big, plus the break day from the first 5m close beyond the live band
                  at which the move since yesterday's close is already that big.
+    big_24h    : only the first ``BIG_HOURS`` hours after that first 5m close (the moment the
+                 move became "really big"); once a daily candle has closed since, its close
+                 must still be on the break side. No trades in the quiet days after.
+    big_hot    : intra_big, only while the market is still moving now: the range of the last
+                 ``HOT_BARS`` closed 5m candles is >= ``HOT_MULT`` daily ATR.
+    big_24h_hot: big_24h and that same "still moving" condition.
     """
     day, x, e = sd.tfs["1d"], sd.tfs["5m"], sd.tfs[tf]
     t = e.open_ns
@@ -193,13 +206,29 @@ def build_gates(sd: SymbolData, ctx: DayCtx, tf: str) -> dict[str, np.ndarray]:
     intra_any = np.where(same_day & open_any[qc], d_day, 0)
     intra_hv = np.where(same_day & open_hv[qc], d_day, 0)
     intra_big = np.where(same_day & open_big[qc], d_day, 0)
+    intra_big = np.where(intra_big != 0, intra_big, close_big)
+
+    # The moment the move became big: the first such 5m close of a day, carried forward.
+    trig = through & moved
+    first = trig & (pd.Series(trig).groupby(g).cumsum().to_numpy() == 1)
+    lf = np.maximum.accumulate(np.where(first, np.arange(len(p)), -1))[qc]
+    lfc = np.clip(lf, 0, None)
+    d_trig = -prev[lfc]
+    fresh = (q >= 0) & (lf >= 0) & (t - x.close_ns[lfc] < BIG_HOURS * HOUR_NS)
+    held = (li == xl[lfc]) | (ctx.side[lic] == d_trig)
+    big_24h = np.where(fresh & held, d_trig, 0)
+    rng = (pd.Series(x.h).rolling(HOT_BARS).max() - pd.Series(x.l).rolling(HOT_BARS).min()).to_numpy()
+    hot = (q >= 0) & (rng[qc] >= HOT_MULT * ctx.atr[lic])  # NaN -> False
     return {
         "close_any": close_any,
         "close_hv": close_hv,
         "intra_any": np.where(intra_any != 0, intra_any, close_any),
         "intra_hv": np.where(intra_hv != 0, intra_hv, close_hv),
         "close_big": close_big,
-        "intra_big": np.where(intra_big != 0, intra_big, close_big),
+        "intra_big": intra_big,
+        "big_24h": big_24h,
+        "big_hot": np.where(hot, intra_big, 0),
+        "big_24h_hot": np.where(hot, big_24h, 0),
     }
 
 

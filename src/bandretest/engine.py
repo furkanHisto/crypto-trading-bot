@@ -119,6 +119,11 @@ class Params:
     # the way from the entry to that target (0 = off: it stays at the entry until the trail
     # passes it).
     runner_lock: float = 0.0
+    # Once the first half has left at the target, the runner's stop follows the band of the
+    # ENTRY timeframe at this depth: 0 = the near edge, 0.5 = the middle of the band, 1 = the
+    # far edge (-1 = off). Set from the band of the last closed candle at the moment the
+    # target is hit, then after every closed candle; it never moves backwards.
+    tp_band_stop: float = -1.0
     # "band": the exits above. "structural": break-even after a close at ``st_be_r`` R
     # (entry plus a fee buffer), half out at ``st_partial_r`` R, then the stop trails behind
     # the last confirmed swing low/high of the entry timeframe minus/plus an ATR buffer, and
@@ -614,6 +619,11 @@ def run_stream(
         be_done = False
         best = fill
         lock_px: float | None = None
+        tp_hit = False
+
+        def band_stop(i: int) -> float:
+            near = eup[i] if d == 1 else elo[i]
+            return near - d * p.tp_band_stop * (eup[i] - elo[i])
         if not p.two_step_tp:
             target = None
         parts: list[tuple[float, float, bool, int]] = []
@@ -645,6 +655,8 @@ def run_stream(
                     parts.append((fr1, target, False, t_q))
                     if p.runner_lock > 0:
                         lock_px = fill + p.runner_lock * (target - fill)
+                    if p.tp_band_stop >= 0:
+                        tp_hit, lock_px = True, band_stop(k - 1)
                     fr1, reason, exit_q, target = 0.0, "TP", q, None
                     to_be = True
                 if not be_done and (
@@ -664,7 +676,7 @@ def run_stream(
                         stops.append((t_q, stop1, stop2))
                 if lock_px is not None and fr2 > 0:
                     if (lock_px - stop2) * d > 0:
-                        stop2, kind2 = lock_px, "LOCK"
+                        stop2, kind2 = lock_px, "BAND" if tp_hit else "LOCK"
                         stops.append((t_q, stop1, stop2))
                     lock_px = None
                 if p.peak_trail_r > 0:
@@ -696,6 +708,9 @@ def run_stream(
                         stop2, kind2, changed = wide, "TRAIL2", True
                 if changed:
                     stops.append((e_close_ns[k], stop1, stop2))
+            if tp_hit and fr2 > 0 and (band_stop(k) - stop2) * d > 0:
+                stop2, kind2 = band_stop(k), "BAND"
+                stops.append((e_close_ns[k], stop1, stop2))
             k += 1
         if fr1 + fr2 > 0:  # data ended with (part of) the position still open
             reason, exit_q = "EOD", len(xo) - 1

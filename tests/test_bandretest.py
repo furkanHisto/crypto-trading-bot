@@ -520,3 +520,20 @@ def test_peak_trail_follows_the_best_price_and_keeps_profit_when_price_falls_bac
     assert new["exit_price"] == pytest.approx(106.0 - dist)  # 1R behind the highest price
     moves = [s[1] for s in new["stops"]]
     assert moves == sorted(moves)  # the stop never moves backwards
+
+
+def test_tp_band_stop_puts_the_runner_stop_in_the_middle_of_the_band_after_the_target():
+    closes, wicks = _retest_then([104.0] * 30 + [90.0])
+    two = replace(PLAIN, trail_band=False, tp_r_cap=1.0, two_step=True)
+    sd = symbol_from_5m("TEST", make_5m(closes, wicks))
+    e = sd.tfs["15m"]
+    old = run_stream(sd, "15m", two, record=True)[0][0]
+    new = run_stream(sd, "15m", replace(two, tp_band_stop=0.5), record=True)[0][0]
+    last = len(closes) - 2  # last closed candle before the drop
+    assert old["reason"] == "BE"  # without the rule the runner falls back to the entry
+    assert new["reason"] == "BAND"
+    assert new["exits"][0][1] == pytest.approx(new["target"])  # first half unchanged
+    assert new["exits"][1][1] == pytest.approx((e.upper[last] + e.lower[last]) / 2)
+    assert new["exits"][1][1] > new["entry"]
+    runner = [s[2] for s in new["stops"]]
+    assert runner == sorted(runner)  # never backwards
