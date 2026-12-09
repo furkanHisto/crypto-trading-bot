@@ -1057,6 +1057,69 @@ BTC + ETH, gemiddeld R (aantal trades), stop zoals het was:
 * Voorbeelden: `docs/voorbeelden/i1…i3` (alle 5m-trades na één grote dagcandle, drie
   regels onder elkaar).
 
+## Winst nemen in drie stappen ("trap") en minder weekzones (getest op 2026-12-09)
+
+Voorstel van de gebruiker: **50% van de positie sluiten op +1R, 25% op +2R, de laatste 25%
+op het steun- of weerstandsniveau** (het doel). Alle drie met een limietorder, dus lagere
+kosten dan een uitstap op de stop. Zo is het ingevuld (`ladder_r=(1, 2)`,
+`ladder_frac=(0.5, 0.25)`):
+
+* Ligt het niveau dichterbij dan 2R, dan vervalt de stap op 2R en sluit het niveau alles
+  wat er nog staat ("hij neemt ook winst als hij bij die zones komt").
+* Is er geen niveau, dan loopt de laatste 25% door op de stop.
+* Eén stop voor de hele positie: bij +1R naar de instap; daarna volgt hij het midden van de
+  band (*trap, stop midden band*) of schuift hij ruim mee achter de band van de hogere
+  timeframe (*trap, ruime stop*).
+
+Gemiddeld R per trade, BTC + ETH (tussen haakjes de 12 andere munten):
+
+| Opzet | zoals het was | trap, stop midden band | trap, ruime stop |
+|---|---|---|---|
+| 5m | −0,06 (−0,05) | −0,05 (−0,04) | −0,04 (−0,03) |
+| 15m | −0,03 (−0,05) | −0,03 (−0,04) | −0,03 (−0,04) |
+| 1h | −0,03 (+0,02) | −0,04 (−0,02) | −0,04 (−0,01) |
+| 4h | −0,02 (+0,07) | −0,07 (−0,02) | −0,07 (−0,03) |
+| 1d | +0,44 (+0,54) | −0,05 (+0,02) | −0,03 (+0,03) |
+| 1d, grote dagtop als doel | +0,94 (+0,54) | −0,01 (+0,06) | 0,00 (+0,06) |
+| 5m na echt grote dagcandle (5 dagen) | +0,21 (−0,06) | +0,27 (+0,02) | +0,28 (+0,02) |
+| 15m na echt grote dagcandle (5 dagen) | +0,30 (−0,10) | +0,28 (+0,04) | +0,37 (+0,03) |
+| 5m na echt grote dagcandle (eerste 24 uur) | +0,21 (−0,06) | +0,36 (0,00) | +0,30 (0,00) |
+
+* **5m na een echt grote dagcandle, eerste 24 uur** (BTC + ETH): 44 trades, +0,36R, 95%-marge
+  +0,13 tot +0,58; winstpercentage 70%; beide munten en beide periodes positief (2020–22
+  +0,45, 2023–26 +0,25); beste trade +1,6R, dus het resultaat hangt niet aan één uitschieter.
+  Dit is de eerste variant waarbij de marge van de 24-uursregel boven nul ligt.
+* **Dagkaart**: de winst verdwijnt (+0,44 → −0,05; +0,94 → −0,01). Na 2R is nog maar een
+  kwart van de positie over, en dat kwart sluit op het eerste niveau. De lange trends worden
+  niet meer meegenomen. Voorbeeld: BTC short van 4 nov 2026 was +13,4R en wordt +1,9R
+  (`m03`).
+* **Gewone retest op 5m, 15m, 1h**: blijft verlies. Het winstpercentage gaat naar ongeveer
+  50% en geen enkele trade eindigt nog "op de instap", maar het gemiddelde blijft onder nul.
+* **Kosten**: gemiddeld 0,04R per trade in plaats van 0,05R (ongeveer 20% lager).
+* Dezelfde acht 5m-trades als `j01–j08`, nu met de trap (`l01–l08`): zes van de acht sluiten
+  op +0,7R of meer in plaats van vier rond +0,2R; samen +3,1R in plaats van +5,4R, omdat de
+  ene grote winnaar (+5,5R) nu +0,8R is.
+
+**Minder weekzones.** De bot tekent zones op twee manieren: (1) minstens twee weektoppen of
+-bodems dicht bij elkaar, (2) twee weeklonten op bijna dezelfde prijs. De tweede soort
+levert de meeste zones. Zonder die tweede soort (`zone_touch=False`) liggen er binnen 25%
+van de prijs gemiddeld 1,9 zones in plaats van 5,6 (BTC) en 2,2 in plaats van 6,3 (ETH).
+Grafiek: `n_BTC_zones_nu_vs_minder.png`, `n_ETH_zones_nu_vs_minder.png`.
+
+Effect op het resultaat (stop zoals het was), BTC + ETH (12 andere munten):
+
+| Opzet | zones zoals nu | minder zones |
+|---|---|---|
+| 5m | −0,06 (−0,05) | −0,05 (−0,05) |
+| 1h | −0,03 (+0,02) | −0,05 (0,00) |
+| 4h | −0,02 (+0,07) | −0,09 (+0,07) |
+| 1d | +0,44 (+0,54) | +0,69 (+0,49) |
+| 5m na echt grote dagcandle (eerste 24 uur) | +0,21 (−0,06) | +0,30 (−0,03) |
+
+Geen vaste richting: soms iets beter, soms iets slechter, alles binnen de foutmarge. Minder
+zones is dus vooral een kwestie van "klopt dit met wat de gebruiker zelf tekent"; het maakt
+de strategie niet aantoonbaar beter of slechter.
+
 ## Opnieuw draaien
 
 ```bash

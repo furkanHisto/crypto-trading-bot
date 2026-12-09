@@ -16,7 +16,7 @@ Repository: <https://github.com/furkanHisto/crypto-trading-bot>, branch
 | De tests van dit document | `scripts/research/entry_stop_variants.py` |
 | Eerdere tests | `scripts/research/filter_check.py`, `scripts/research/big_break.py` |
 | Automatische tests van de code | `tests/test_bandretest.py` |
-| Alle eerdere uitkomsten | `docs/STRATEGIE.md`, `docs/REVIEW_VOOR_GEMINI.md` (45 genummerde zwakke punten) |
+| Alle eerdere uitkomsten | `docs/STRATEGIE.md`, `docs/REVIEW_VOOR_GEMINI.md` (50 genummerde zwakke punten) |
 | Voorbeeldgrafieken | `docs/voorbeelden/` |
 
 Inhoud: 1 wat de gebruiker wil · 2 het algoritme · 3 hoe er getest is · 4 mijn denkwijze ·
@@ -37,6 +37,10 @@ Inhoud: 1 wat de gebruiker wil · 2 het algoritme · 3 hoe er getest is · 4 mij
      het midden van de band**; hij mag dan niet meer onder de band blijven hangen;
   4. **5m-trades alleen als het die dag heel volatiel is**. Niet: eerst een grote pump, en
      dan in het zijwaartse stuk erna nog 5m-trades openen.
+
+  5. (later op 9 december) **winst nemen in drie stappen**: 50% van de positie sluiten op
+     +1R, 25% op +2R, de rest op het steun- of weerstandsniveau; en de bot tekent
+     **te veel zones**.
 
 ## 2. Het algoritme, stap voor stap
 
@@ -85,6 +89,24 @@ tellen (de prijs is er minstens 2 dag-ATR van weggelopen); weekzones blokkeren d
 doel is gesloten, gaat de stop van helft 2 naar het **midden van de band van de
 instap-TF** (band van de laatst gesloten candle). Na elke volgende gesloten candle schuift
 hij mee met dat midden. Hij gaat nooit achteruit, dus hij blijft minstens op de instapprijs.
+
+**Stap 7c — winst nemen in drie stappen ("trap", `ladder_r=(1, 2)`,
+`ladder_frac=(0.5, 0.25)`).** In plaats van stap 7:
+* 50% van de positie sluit op +1R, 25% op +2R, de laatste 25% op het doel van stap 5. Alle
+  drie zijn limietorders (0,02% kosten, geen slippage).
+* Ligt het doel dichterbij dan 2R, dan vervalt de stap op 2R en sluit het doel alles wat er
+  nog staat. Is er geen doel, dan loopt de laatste 25% door op de stop.
+* Eén stop voor de hele positie: bij +1R naar de instapprijs. Daarna volgt hij het midden
+  van de band van de instap-TF (*trap, stop midden band*) of de ruime stop van de loper uit
+  stap 7 (*trap, ruime stop*).
+* Binnen één 5m-candle telt eerst de stop, dan de stappen in volgorde van afstand, dan het
+  doel.
+
+**Stap 5b — minder weekzones (`zone_touch=False`).** De weekzones komen uit twee bronnen:
+(1) minstens twee weektoppen of -bodems binnen 2% van elkaar; (2) twee weeklonten binnen
+0,25% van elkaar, 4 tot 52 weken uit elkaar, geldig tot 26 weken na de laatste aanraking.
+"Minder zones" laat bron 2 weg. Gemiddeld aantal zones binnen 25% van de prijs: BTC 5,6 →
+1,9; ETH 6,3 → 2,2.
 
 **Stap 8 — alleen voor 5m en 15m: "echt grote dagdoorbraak".** De gewone retest op 5m/15m
 verliest geld (zie 5.1). Daarom is eerder een strengere opzet gemaakt: 5m/15m-trades
@@ -135,7 +157,7 @@ eerste 5m-slotkoers voorbij de dagband waarop de beweging die drempel haalt.
    ook de cijfers over alle trades.
 5. **Gemiddelde per trade én waar de winst vandaan komt.** Op de dagkaart verdienen enkele
    lange trends bijna alles. Een regel die "netter" uitstapt kan juist die trends afkappen.
-6. **Wantrouwen tegenover mijn eigen uitkomsten.** Dit is de achtste testronde op dezelfde
+6. **Wantrouwen tegenover mijn eigen uitkomsten.** Dit is de negende testronde op dezelfde
    zeven jaar data. Hoe meer varianten, hoe groter de kans dat er één toevallig goed
    uitkomt. Een positieve uitkomst met weinig trades behandel ik als "nog niet weerlegd",
    niet als "bewezen".
@@ -279,6 +301,58 @@ elkaar): na 28 feb 2022 oud venster 2 trades (+1,7R), eerste 24 uur 1 trade (+1,
 in beweging 0 trades. Na 20 jan 2026: oud 3 trades (+0,6R), eerste 24 uur 1 trade (+0,2R),
 nog in beweging 0 trades.
 
+### 5.5 Winst nemen in drie stappen (stap 7c)
+
+| Opzet | zoals het was | trap, stop midden band | trap, ruime stop |
+|---|---|---|---|
+| 5m | −0,06 (−0,05) | −0,05 (−0,04) | −0,04 (−0,03) |
+| 15m | −0,03 (−0,05) | −0,03 (−0,04) | −0,03 (−0,04) |
+| 1h | −0,03 (+0,02) | −0,04 (−0,02) | −0,04 (−0,01) |
+| 4h | −0,02 (+0,07) | −0,07 (−0,02) | −0,07 (−0,03) |
+| 1d | +0,44 (+0,54) | −0,05 (+0,02) | −0,03 (+0,03) |
+| 1d, grote dagtop als doel | +0,94 (+0,54) | −0,01 (+0,06) | 0,00 (+0,06) |
+| 5m na grote doorbraak (5 dagen) | +0,21 (−0,06) | +0,27 (+0,02) | +0,28 (+0,02) |
+| 15m na grote doorbraak (5 dagen) | +0,30 (−0,10) | +0,28 (+0,04) | +0,37 (+0,03) |
+| 5m na grote doorbraak (eerste 24 uur) | +0,21 (−0,06) | +0,36 (0,00) | +0,30 (0,00) |
+
+Aantallen, marges en winstpercentage, BTC + ETH:
+
+| Opzet | zoals het was | trap, stop midden band |
+|---|---|---|
+| 5m | 2.910 trades · 50% winst · −0,10 tot −0,02 | 4.147 · 50% · −0,08 tot −0,02 |
+| 1h | 853 · 40% · −0,13 tot +0,08 | 1.054 · 50% · −0,10 tot +0,01 |
+| 1d | 176 · 30% · −0,20 tot +1,48 | 254 · 50% · −0,17 tot +0,08 |
+| 1d, grote dagtop als doel | 173 · 24% · +0,14 tot +2,12 | 356 · 50% · −0,13 tot +0,11 |
+| 5m na grote doorbraak (5 dagen) | 66 · 65% · +0,02 tot +0,42 | 101 · 66% · +0,14 tot +0,39 |
+| 5m na grote doorbraak (eerste 24 uur) | 38 · 66% · −0,15 tot +0,64 | 44 · 70% · +0,13 tot +0,58 |
+
+* 5m, eerste 24 uur, trap: BTC +0,44 (22 trades), ETH +0,28 (22); 2020–22 +0,45 (25),
+  2023–26 +0,25 (19); beste trade +1,6R, slechtste −1,1R. Uitstap: 50% op de stop in het
+  midden van de band, 30% eerste stop-loss, 18% op het doel, 2% op de instap.
+* Kosten per trade: 0,052R → 0,040R (5m na grote doorbraak); overal ongeveer 20% lager.
+* Dagkaart, BTC + ETH, zoals het was: één ETH-trade uit 2020–22 is +79,3R waard, meer dan
+  de hele som van +77,4R. Met de trap is de beste dagtrade +2,6R.
+* Voorbeeld `m03` (BTC short van 4 nov 2026): was +13,4R, met de trap +1,9R.
+* Voorbeelden `l01–l08` (dezelfde acht 5m-trades als `j01–j08`): met de trap zes van de acht
+  op +0,7R of meer, samen +3,1R; zonder trap vier rond +0,2R en één van +5,5R, samen +5,4R.
+
+### 5.6 Minder weekzones (stap 5b)
+
+Stop zoals het was; BTC + ETH (12 andere munten):
+
+| Opzet | zones zoals nu | minder zones |
+|---|---|---|
+| 5m | −0,06 (−0,05) | −0,05 (−0,05) |
+| 15m | −0,03 (−0,05) | −0,03 (−0,06) |
+| 1h | −0,03 (+0,02) | −0,05 (0,00) |
+| 4h | −0,02 (+0,07) | −0,09 (+0,07) |
+| 1d | +0,44 (+0,54) | +0,69 (+0,49) |
+| 5m na grote doorbraak (5 dagen) | +0,21 (−0,06) | +0,18 (−0,03) |
+| 5m na grote doorbraak (eerste 24 uur) | +0,21 (−0,06) | +0,30 (−0,03) |
+
+Met de trap en minder zones samen, 5m eerste 24 uur, BTC + ETH: 50 trades, +0,43R (marge
++0,22 tot +0,61). Grafieken: `n_BTC_zones_nu_vs_minder.png`, `n_ETH_zones_nu_vs_minder.png`.
+
 ## 6. Conclusies die ik eruit trek
 
 1. **Stop naar het midden van de band na het eerste doel** (regel van de gebruiker):
@@ -308,9 +382,26 @@ nog in beweging 0 trades.
 6. **Wat overeind blijft**: de dag-retest (vooral met een grote dagtop als doel) en,
    zwakker, 5m na een echt grote dagdoorbraak op BTC/ETH. Beide leunen op weinig trades.
 
+7. **Winst nemen in drie stappen**:
+   * past bij de korte trades na een grote dagcandle: hoger en vooral stabieler (70% winst,
+     geen trades meer "terug op de instap", resultaat hangt niet aan één uitschieter). Bij
+     de 24-uursregel ligt de marge voor het eerst boven nul;
+   * haalt de winst op 4h en 1d weg, om dezelfde reden als conclusie 1: de lange trend
+     wordt niet meer meegenomen;
+   * maakt de gewone retest op 5m, 15m en 1h niet winstgevend. Het winstpercentage wordt
+     50%, het gemiddelde blijft onder nul;
+   * de kosten dalen zoals de gebruiker verwachtte (ongeveer 20%), maar dat is 0,01R per
+     trade en verklaart het verschil niet.
+8. **Minder zones**: de gebruiker heeft gelijk dat het er veel zijn (BTC gemiddeld 5,6
+   binnen 25% van de prijs). Het weglaten van de "lonten"-zones brengt dat naar 1,9. Het
+   resultaat verandert niet in een vaste richting.
+9. **Samengevat wijst alles dezelfde kant op**: snel winst nemen werkt voor de korte trades
+   na een grote dagcandle; laten lopen werkt voor de dagkaart. Eén uitstapregel voor alle
+   timeframes bestaat in deze data niet.
+
 ## 7. Kritiek op mijn eigen werk
 
-1. **Te veel testrondes op dezelfde data.** Acht rondes, tientallen varianten, altijd
+1. **Te veel testrondes op dezelfde data.** Negen rondes, tientallen varianten, altijd
    dezelfde zeven jaar. Elke "beste variant" is daardoor te mooi voorgesteld. Er is geen
    stuk data dat ik nog nooit heb gezien.
 2. **De varianten hebben niet dezelfde trades.** Er is één positie tegelijk per TF. Een
@@ -334,7 +425,14 @@ nog in beweging 0 trades.
    die dag" heb ik op twee manieren ingevuld; "de stop beweegt mee met de indicator" heb ik
    ingevuld met de band van de instap-TF. Een andere lezing geeft andere cijfers.
 9. **Het winstpercentage is geflatteerd**: elke trade boven 0R telt als winst, ook +0,05R.
-10. **Eerdere fout van mij**: een testtrade (een short) stond in een voorbeeldgrafiek alsof
+10. **De trap maakt meer trades**, en die extra trades zijn herinstappen in dezelfde
+    beweging (5m na grote dagcandle: 66 → 101). Ze tellen als losse trades maar zijn dat
+    niet; de foutmarge is daardoor waarschijnlijk te smal.
+11. **Limietorders op 1R en 2R worden te makkelijk gevuld**: raken telt als gevuld. In een
+    snelle markt klopt dat niet altijd.
+12. **De dagwinst van BTC + ETH is één trade** (+79,3R op ETH). Elke uitspraak over "de
+    dagkaart werkt" is dus een uitspraak over die ene trend.
+13. **Eerdere fout van mij**: een testtrade (een short) stond in een voorbeeldgrafiek alsof
     de bot hem zo handelde. Dat is rechtgezet, maar het laat zien dat de grafieken en de
     regels niet vanzelf overeenkomen.
 
@@ -383,7 +481,12 @@ nog in beweging 0 trades.
 7. **Het geheel.** Is er, gegeven 5.1 t/m 5.4, een reden om te geloven dat deze strategie
    na kosten winst maakt, of wijzen de cijfers op "geen aantoonbaar voordeel"? Waar ben ik
    te streng of te mild?
-8. **Fouten in de regels** van hoofdstuk 2 ten opzichte van wat een band-retest hoort te
+8. **Stap 7c.** Is "50% op 1R, 25% op 2R, 25% op het niveau; het niveau sluit alles als het
+   vóór 2R ligt" een juiste lezing van het voorstel? Is de foutmarge van 5.5 nog te
+   vertrouwen nu de trap extra herinstappen maakt (kritiekpunt 10)?
+9. **Uitstap per timeframe.** De cijfers zeggen: trap op 5m na een grote dagcandle, ruime
+   stop op de dagkaart. Is dat een echt patroon of het gevolg van negen rondes zoeken?
+10. **Fouten in de regels** van hoofdstuk 2 ten opzichte van wat een band-retest hoort te
    zijn.
 
 ## 10. Zelf narekenen
@@ -394,6 +497,8 @@ python scripts/research/entry_stop_variants.py run --out trades.csv
 python scripts/research/entry_stop_variants.py report --trades trades.csv
 python scripts/research/entry_stop_variants.py plot --entry rand --stop na_tp_midden --prefix h --out docs/voorbeelden
 python scripts/research/entry_stop_variants.py plot-hot --out docs/voorbeelden
+python scripts/research/entry_stop_variants.py plot-trades --setup "5m groot 24u" --stop trap_midden --prefix l --out docs/voorbeelden
+python scripts/research/entry_stop_variants.py plot-zones --out docs/voorbeelden
 ```
 
 De data (Binance-archief, map `data/binance/`) staat niet in de repository; het

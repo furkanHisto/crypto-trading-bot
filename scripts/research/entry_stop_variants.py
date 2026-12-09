@@ -25,6 +25,13 @@ na_tp_midden    : as nu until the first half has taken its profit at the target;
             on the stop of the second half follows the MIDDLE of the band of the entry
             timeframe (``tp_band_stop=0.5``), so it never stays below the indicator.
 na_tp_achterkant: the same, but the far edge of that band (``tp_band_stop=1``).
+trap_midden : profit ladder: 50% out at +1R, 25% at +2R, the last 25% at the target (the
+            nearest support/resistance level); a ladder level beyond the target is dropped
+            and the target closes what is left. Stop to the entry at +1R, then it follows the
+            middle of the entry-timeframe band.
+trap_ruim   : the same ladder; after +1R the stop trails wide, behind the higher-timeframe band.
+..._mz      : the same with fewer weekly zones ("minder zones"): only zones made of at least
+            two weekly tops/bottoms, without the extra zones from two matching weekly wicks.
 
 "Only while it is still volatile" (user: no 5m trades in the sideways after the pump):
 "5m groot 24u" trades only the first 24 hours after the move became big, "5m groot heet"
@@ -79,6 +86,9 @@ SETUPS: dict[str, tuple[str, Params, str | None]] = {
     "15m groot 24u heet": ("15m", M, "big_24h_hot"),
 }
 ENTRIES = {"rand": 0.0, "midden": 0.5}
+# Profit ladder (user, 2026-12-09): half the position out at +1R, a quarter at +2R, the last
+# quarter at the support/resistance level; all three with limit orders.
+LADDER = {"ladder_r": (1.0, 2.0), "ladder_frac": (0.5, 0.25)}
 
 
 def stops(base: Params) -> dict[str, Params]:
@@ -89,6 +99,11 @@ def stops(base: Params) -> dict[str, Params]:
         "be_2R": replace(base, be_trigger_r=2.0),
         "na_tp_midden": replace(base, tp_band_stop=0.5),
         "na_tp_achterkant": replace(base, tp_band_stop=1.0),
+        "trap_midden": replace(base, **LADDER, tp_band_stop=0.5),
+        "trap_ruim": replace(base, **LADDER),
+        "nu_mz": replace(base, zone_touch=False),
+        "trap_midden_mz": replace(base, **LADDER, tp_band_stop=0.5, zone_touch=False),
+        "trap_ruim_mz": replace(base, **LADDER, zone_touch=False),
     }
 
 
@@ -173,6 +188,11 @@ STOP_TXT = {
     "be_2R": "stop pas bij +2R naar de instap",
     "na_tp_midden": "na het eerste doel volgt de stop van helft 2 het midden van de band",
     "na_tp_achterkant": "na het eerste doel volgt de stop van helft 2 de achterkant van de band",
+    "trap_midden": "50% uit op 1R, 25% op 2R, rest op het niveau; stop volgt na 1R het midden van de band",
+    "trap_ruim": "50% uit op 1R, 25% op 2R, rest op het niveau; stop schuift na 1R ruim mee",
+    "nu_mz": "zoals het was, met minder weekzones",
+    "trap_midden_mz": "50% uit op 1R, 25% op 2R, rest op het niveau; stop volgt het midden van de band; minder zones",
+    "trap_ruim_mz": "50% uit op 1R, 25% op 2R, rest op het niveau; stop schuift ruim mee; minder zones",
 }
 
 
@@ -383,8 +403,9 @@ def cmd_plot_trades(a: argparse.Namespace) -> None:
         x = candles(ax, e, idx)
         ax.plot(x, (e.upper[idx] + e.lower[idx]) / 2, color=MUTED, linewidth=1.0, linestyle=(0, (4, 2)), zorder=3)
         last = _ts(int(e.close_ns[idx[-1]]))
-        limits(ax, e, idx, draw_trade(ax, t, last, two_step=True))
-        info = trade_info(t, True)
+        mode = "ladder" if a.stop.startswith("trap") else True
+        limits(ax, e, idx, draw_trade(ax, t, last, two_step=mode))
+        info = trade_info(t, mode)
         if t["exit_time"] > last:
             info += " (uitstap valt buiten de grafiek)"
         ax.set_xlim(x[0] - (x[1] - x[0]), x[-1] + (x[1] - x[0]))
@@ -394,8 +415,58 @@ def cmd_plot_trades(a: argparse.Namespace) -> None:
         style(ax, f"{coin} {side} — {a.title} ({'dagkaart' if tf == '1d' else tf}, Binance-perp)\n"
                   f"{ENTRY_TXT[a.entry]}; {STOP_TXT[a.stop]}", info)
         name = f"{a.prefix}{n:02d}_{coin}_{tf}_{first:%Y-%m-%d}"
-        save(fig, out, name, ["band", "mid", "entry", "exit", "target", "stop", "stop2"])
+        save(fig, out, name, ["band", "mid", "entry", "exit", "target"]
+             + (["stop_all"] if mode == "ladder" else ["stop", "stop2"]))
         print(f"  {name}  {side:5s} {t['r_net']:+.2f}R  {t['reason']}")
+
+
+def cmd_plot_zones(a: argparse.Namespace) -> None:
+    """The weekly support/resistance zones the bot draws now, and with the stricter rule."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    from scripts.plot_bandretest import _ts
+    from scripts.research.plot_setup_examples import DAY, ZONE, candles, style, time_axis, window
+    from src.bandretest.engine import _levels
+
+    out = Path(a.out)
+    rows = (
+        (M, "ZOALS HET NU IS — zones uit weektoppen/-bodems (2 aanrakingen) plus zones uit twee gelijke weeklonten"),
+        (replace(M, zone_touch=False), "MINDER ZONES — alleen zones uit minstens 2 weektoppen of -bodems bij elkaar"),
+    )
+    for symbol in a.symbols.split(","):
+        sd = load_symbol(a.data_dir, symbol)
+        e = sd.tfs["1d"]
+        zb = _ts(int(e.close_ns[-1])) + DAY
+        idx = window(e, zb - a.days * DAY, zb)
+        lo, hi = float(e.l[idx].min()), float(e.h[idx].max())
+        t0, t1 = int(e.open_ns[idx[0]]), int(e.close_ns[idx[-1]])
+        fig, axes = plt.subplots(2, 1, figsize=(15, 13), dpi=150)
+        for ax, (p, title) in zip(axes, rows):
+            x = candles(ax, e, idx)
+            z = _levels(sd, p)[2]
+            n_end = 0
+            for zl, zh, f, u in zip(z.low, z.high, z.active_from_ns, z.active_until_ns):
+                if zh < lo or zl > hi or u <= t0 or f >= t1:
+                    continue
+                ax.fill_between([_ts(max(int(f), t0)), _ts(min(int(u), t1))], zl, zh, color=ZONE,
+                                alpha=0.22, linewidth=0, zorder=0)
+                n_end += int(f <= t1 < u)
+            ax.set_ylim(lo - (hi - lo) * 0.05, hi + (hi - lo) * 0.05)
+            ax.set_xlim(x[0] - (x[1] - x[0]), x[-1] + (x[1] - x[0]))
+            time_axis(ax, x[0], x[-1])
+            coin = symbol.replace("USDT", "")
+            style(ax, f"{coin} dagkaart, Binance-perp — {title}",
+                  f"Roze = steun-/weerstandszone. Op de laatste dag liggen er {n_end} zones binnen dit prijsbereik. "
+                  "Blauw = band van de dagkaart.")
+        fig.tight_layout(h_pad=2.5)
+        out.mkdir(parents=True, exist_ok=True)
+        name = f"{a.prefix}_{symbol.replace('USDT', '')}_zones_nu_vs_minder.png"
+        fig.savefig(out / name, facecolor="white")
+        plt.close(fig)
+        print(out / name)
 
 
 def main() -> None:
@@ -425,6 +496,13 @@ def main() -> None:
     t.add_argument("--prefix", default="j")
     t.add_argument("--title", default="band-retest")
     t.set_defaults(func=cmd_plot_trades)
+    z = sub.add_parser("plot-zones")
+    z.add_argument("--data-dir", default="data/binance")
+    z.add_argument("--out", required=True)
+    z.add_argument("--symbols", default="BTCUSDT,ETHUSDT")
+    z.add_argument("--days", type=int, default=540)
+    z.add_argument("--prefix", default="n")
+    z.set_defaults(func=cmd_plot_zones)
     q = sub.add_parser("report")
     q.add_argument("--trades", required=True)
     q.set_defaults(func=cmd_report)

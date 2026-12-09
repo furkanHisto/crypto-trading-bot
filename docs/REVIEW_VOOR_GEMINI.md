@@ -581,3 +581,30 @@ Zwakke punten:
     drempels (24 uur, 2 uur, 0,5 ATR) zijn beredeneerd, niet nagerekend met andere waarden.
 45. "Nog in beweging" op het moment van de instap botst met het wachten op een rustige
     retest; in de voorbeelden blijft er geen trade over.
+
+## 17. Winst nemen in drie stappen ("trap") en minder weekzones (toegevoegd op 2026-12-09)
+
+Code: `simulate_ladder` in `src/bandretest/engine.py` (`ladder_r`, `ladder_frac`); stops
+`trap_midden`, `trap_ruim` en de varianten `..._mz` (minder zones, `zone_touch=False`) in
+`scripts/research/entry_stop_variants.py`; commando's `plot-trades` en `plot-zones`.
+Uitkomsten: `docs/STRATEGIE.md`, hoofdstuk "Winst nemen in drie stappen", en
+`docs/VRAAG_AAN_GEMINI.md`, 5.5 en 5.6.
+
+Regels van de trap: 50% uit op +1R, 25% op +2R, de rest op het doel; alle drie limietorders
+(maker-fee, geen slippage). Een stap die voorbij het doel ligt vervalt; het doel sluit dan
+alles. Eén stop voor de hele positie. In één 5m-candle telt eerst de stop, dan de stappen in
+volgorde van afstand, dan het doel.
+
+Zwakke punten:
+
+46. De trap haalt de winst op 4h en 1d weg (1d +0,44 → −0,05): na 2R is nog een kwart van
+    de positie over en dat sluit op het eerste niveau.
+47. Limietorders op 1R en 2R tellen als gevuld zodra de prijs het niveau raakt. In een snelle
+    markt (juist na een grote dagcandle) is dat te gunstig.
+48. De trap sluit trades eerder, dus er komen meer trades (5m na grote dagcandle: 66 → 101).
+    De extra trades zijn herinstappen in dezelfde beweging en zijn niet onafhankelijk.
+49. Het beste resultaat (5m, eerste 24 uur, trap: +0,36R, marge +0,13 tot +0,58) rust op 44
+    trades en is de uitkomst van de negende testronde op dezelfde data.
+50. "Minder zones" verandert het resultaat niet in een vaste richting; de keuze voor
+    `zone_touch=False` is dus een smaakkeuze tot de gebruiker zijn eigen niveaus heeft
+    aangeleverd.

@@ -150,9 +150,11 @@ def limits(ax, t: TFData, idx: np.ndarray, extra: list[float]) -> None:
     ax.set_ylim(lo - (hi - lo) * 0.08, hi + (hi - lo) * 0.16)
 
 
-def exit_parts(t: dict, two_step: bool) -> list[tuple[str, int, float]]:
+def exit_parts(t: dict, two_step: bool | str) -> list[tuple[str, int, float]]:
     """(name, time, price) per exit; two halves that leave together are one exit."""
     ex = t["exits"]
+    if two_step == "ladder":  # profit ladder: name each part by its share of the position
+        return [(f"{round(fr * 100)}%", ns, p) for ns, p, fr in ex]
     if not two_step or (len(ex) == 2 and ex[0][0] == ex[1][0]):
         return [("hele positie", ex[-1][0], ex[-1][1])]
     return [(f"helft {n}", ns, p) for n, (ns, p, _) in enumerate(ex, start=1)]
@@ -162,19 +164,20 @@ def stamp(t: pd.Timestamp) -> str:
     return f"{day_txt(t, year=False)} {t:%H:%M} UTC"
 
 
-def draw_trade(ax, t: dict, last: pd.Timestamp, two_step: bool, detail: bool = True) -> list[float]:
+def draw_trade(ax, t: dict, last: pd.Timestamp, two_step: bool | str, detail: bool = True) -> list[float]:
     """Entry, target, the stop(s) as they moved and the exits, each with its own label.
 
     ``detail=False`` draws only the entry and the exits (for the overview chart).
     """
     d = int(t["dir"])
     entry_t, end = t["entry_time"], min(t["exit_time"], last)
-    first_exit = min(_ts(t["exits"][0][0]), last) if two_step else end
+    ladder = two_step == "ladder"  # one stop for the whole position, several profit-takes
+    first_exit = min(_ts(t["exits"][0][0]), last) if two_step and not ladder else end
     if detail:
         xs, ys = _step([(a, b) for a, b, _ in t["stops"]], first_exit)
         ax.step(xs, ys, where="post", color=STOP, linewidth=2, zorder=4)
-        tag(ax, "stop helft 1" if two_step else "stop", (xs[0], ys[0]), 8, -16 * d, ha="left")
-        if two_step:
+        tag(ax, "stop helft 1" if two_step and not ladder else "stop", (xs[0], ys[0]), 8, -16 * d, ha="left")
+        if two_step and not ladder:
             xs2, ys2 = _step([(a, c) for a, _, c in t["stops"]], end)
             ax.step(xs2, ys2, where="post", color=STOP, linewidth=1.6, linestyle=(0, (4, 2)), zorder=4)
             tag(ax, "stop helft 2", (xs2[-1], ys2[-1]), -8, -18 * d, ha="right")
@@ -187,18 +190,20 @@ def draw_trade(ax, t: dict, last: pd.Timestamp, two_step: bool, detail: bool = T
     ax.axvline(entry_t, color=INK, linewidth=0.8, linestyle=(0, (2, 3)), zorder=1)
     tag(ax, f"instap {'long' if d == 1 else 'short'} {px(t['entry'])}\n{stamp(entry_t)}",
         (entry_t, t["entry"]), -60, -40 * d)
-    for name, ns, p_out in exit_parts(t, two_step):
+    for i, (name, ns, p_out) in enumerate(exit_parts(t, two_step)):
         if _ts(ns) <= last:
             ax.plot(_ts(ns), p_out, marker="X", color=INK, markersize=10, markeredgecolor="white",
                     markeredgewidth=1.0, zorder=7)
-            tag(ax, f"{name} uit {px(p_out)}\n{stamp(_ts(ns))}", (_ts(ns), p_out), 60, 34 * d)
+            # Ladder: the profit-takes can lie minutes apart, so each label gets its own corner.
+            dx, dy = ((-75, 44), (70, 74), (80, -46))[i % 3] if ladder else (60, 34)
+            tag(ax, f"{name} uit {px(p_out)}\n{stamp(_ts(ns))}", (_ts(ns), p_out), dx, dy * d)
     if not detail:
         return []
     out = [v for _, a, b in t["stops"] for v in (a, b)]
     return out + ([float(t["target"])] if not np.isnan(t["target"]) else [])
 
 
-def trade_info(t: dict, two_step: bool) -> str:
+def trade_info(t: dict, two_step: bool | str) -> str:
     parts = [f"Instap {'long' if t['dir'] == 1 else 'short'}: {when(t['entry_time'])} op {px(t['entry'])}",
              f"stop {px(t['sl'])}"]
     if not np.isnan(t["target"]):
@@ -218,6 +223,7 @@ def legend(fig, items: list[str]) -> None:
         "entry": Line2D([], [], marker="^", color=INK, linestyle="", markersize=9, label="Instap (▲ long, ▼ short)"),
         "exit": Line2D([], [], marker="X", color=INK, linestyle="", markersize=8, label="Uitstap"),
         "stop": Line2D([], [], color=STOP, linewidth=2, label="Stop-loss (helft 1)"),
+        "stop_all": Line2D([], [], color=STOP, linewidth=2, label="Stop-loss (hele positie)"),
         "stop1": Line2D([], [], color=STOP, linewidth=2, label="Stop-loss"),
         "stop2": Line2D([], [], color=STOP, linewidth=1.6, linestyle=(0, (4, 2)), label="Stop-loss helft 2 (aparte, ruimere stop)"),
         "target": Line2D([], [], color=INK, linewidth=1.2, linestyle=(0, (1, 2)), label="Doel"),

@@ -124,6 +124,16 @@ class Params:
     # far edge (-1 = off). Set from the band of the last closed candle at the moment the
     # target is hit, then after every closed candle; it never moves backwards.
     tp_band_stop: float = -1.0
+    # Profit ladder (empty = off). ``ladder_r`` are profit levels in R, ``ladder_frac`` the share
+    # of the ORIGINAL position closed at each with a limit order (maker fee, no slippage). What
+    # is left closes at the target (the nearest obstacle); a ladder level that lies beyond the
+    # target is dropped, so the target then closes everything that is left. Without a target
+    # the rest runs on the stop. One stop for the whole position: to the entry at the first
+    # ladder level (or ``be_trigger_r``), then it follows the middle/edge of the entry-timeframe
+    # band when ``tp_band_stop`` >= 0, else the wide trail of the two-step runner
+    # (``runner_trail``). Example: ladder_r=(1, 2), ladder_frac=(0.5, 0.25).
+    ladder_r: tuple[float, ...] = ()
+    ladder_frac: tuple[float, ...] = ()
     # "band": the exits above. "structural": break-even after a close at ``st_be_r`` R
     # (entry plus a fee buffer), half out at ``st_partial_r`` R, then the stop trails behind
     # the last confirmed swing low/high of the entry timeframe minus/plus an ATR buffer, and
@@ -534,6 +544,8 @@ def run_stream(
         """Walk 5m candles from fill candle ``q0`` (inside entry candle ``j``) until flat."""
         if p.exit_policy == "structural":
             return simulate_structural(j, q0, d, fill, sl, dist, intrabar)
+        if p.ladder_r:
+            return simulate_ladder(j, q0, d, fill, sl, dist, target, intrabar)
         if p.two_step:
             return simulate_two_step(j, q0, d, fill, sl, dist, target, intrabar)
         stop, stop_kind = sl, "SL"
@@ -715,6 +727,89 @@ def run_stream(
         if fr1 + fr2 > 0:  # data ended with (part of) the position still open
             reason, exit_q = "EOD", len(xo) - 1
             parts.append((fr1 + fr2, xc[exit_q], True, x_open_ns[exit_q] + x_ns))
+        return settle(q0, d, fill, dist, intrabar, parts, reason, exit_q, stops)
+
+    def simulate_ladder(j: int, q0: int, d: int, fill: float, sl: float, dist: float,
+                        target: float | None, intrabar: bool) -> dict:
+        """Profit ladder: see ``Params.ladder_r``."""
+        hname = FILTER_TF[tf]
+        h_far = sd.tfs[hname].lower if d == 1 else sd.tfs[hname].upper
+        h_idx = htf_idx[hname]
+        rungs = [(fill + d * r * dist, fr) for r, fr in zip(p.ladder_r, p.ladder_frac, strict=True)]
+        if target is not None:
+            rungs = [(px, fr) for px, fr in rungs if (target - px) * d > 0]
+        stop, kind = sl, "SL"
+        remaining = 1.0
+        be_done = tp_hit = False
+
+        def band_stop(i: int) -> float:
+            near = eup[i] if d == 1 else elo[i]
+            return near - d * p.tp_band_stop * (eup[i] - elo[i])
+
+        parts: list[tuple[float, float, bool, int]] = []
+        stops = [(x_open_ns[q0], sl, sl)]
+        reason, exit_q = "EOD", len(xo) - 1
+        done = False
+        k = j
+        while k < n and not done:
+            start = q0 if k == j else s5[k]
+            for q in range(start, e5[k]):
+                first = intrabar and k == j and q == q0
+                t_q = x_open_ns[q] + x_ns
+                if xl[q] <= stop if d == 1 else xh[q] >= stop:
+                    at_fill = first or q == q0
+                    px = stop if at_fill else (min(xo[q], stop) if d == 1 else max(xo[q], stop))
+                    parts.append((remaining, px, True, t_q))
+                    reason, exit_q, done = kind, q, True
+                    break
+                if first:
+                    continue
+                reach = xh[q] if d == 1 else xl[q]
+                to_be = new_tp = False
+                while rungs and (reach - rungs[0][0]) * d >= 0:
+                    px, fr = rungs.pop(0)
+                    fr = min(fr, remaining)
+                    parts.append((fr, px, False, t_q))
+                    remaining -= fr
+                    to_be = new_tp = True
+                if target is not None and (reach - target) * d >= 0:
+                    parts.append((remaining, target, False, t_q))
+                    reason, exit_q, done = "TP", q, True
+                    break
+                if remaining <= 1e-12:
+                    reason, exit_q, done = "TP", q, True
+                    break
+                if not be_done and (reach - (fill + d * p.be_trigger_r * dist)) * d >= 0:
+                    to_be = True
+                if to_be and not be_done:
+                    be_done = True
+                    if (fill - stop) * d > 0:
+                        stop, kind = fill, "BE"
+                        stops.append((t_q, stop, stop))
+                if new_tp and not tp_hit:
+                    tp_hit = True
+                    if p.tp_band_stop >= 0 and (band_stop(k - 1) - stop) * d > 0:
+                        stop, kind = band_stop(k - 1), "BAND"
+                        stops.append((t_q, stop, stop))
+            if done:
+                break
+            if tp_hit and p.tp_band_stop >= 0:
+                if (band_stop(k) - stop) * d > 0:
+                    stop, kind = band_stop(k), "BAND"
+                    stops.append((e_close_ns[k], stop, stop))
+            elif be_done and p.trail_band and k + 1 < n:
+                far = elo[k] if d == 1 else eup[k]
+                new = far * (1.0 - d * p.sl_buffer_pct)
+                hi = h_idx[k + 1] if p.runner_trail == "wide" else -1
+                if hi >= 0 and not math.isnan(h_far[hi]):
+                    hw = float(h_far[hi]) * (1.0 - d * p.sl_buffer_pct)
+                    new = min(new, hw) if d == 1 else max(new, hw)
+                if (new - stop) * d > 0:
+                    stop, kind = new, "TRAIL2"
+                    stops.append((e_close_ns[k], stop, stop))
+            k += 1
+        if not done:
+            parts.append((remaining, xc[exit_q], True, x_open_ns[exit_q] + x_ns))
         return settle(q0, d, fill, dist, intrabar, parts, reason, exit_q, stops)
 
     def simulate_structural(j: int, q0: int, d: int, fill: float, sl: float, dist: float,

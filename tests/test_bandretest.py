@@ -537,3 +537,46 @@ def test_tp_band_stop_puts_the_runner_stop_in_the_middle_of_the_band_after_the_t
     assert new["exits"][1][1] > new["entry"]
     runner = [s[2] for s in new["stops"]]
     assert runner == sorted(runner)  # never backwards
+
+
+LADDER = replace(PLAIN, trail_band=False, sl_min_pct=0.02, sl_max_pct=0.02,
+                 ladder_r=(1.0, 2.0), ladder_frac=(0.5, 0.25))
+
+
+def test_ladder_closes_half_at_1r_a_quarter_at_2r_and_the_rest_at_the_entry_when_price_falls_back():
+    closes, wicks = _retest_then([105.0, 90.0])
+    sd = symbol_from_5m("TEST", make_5m(closes, wicks))
+    t = run_stream(sd, "15m", LADDER, record=True)[0][0]
+    dist = t["entry"] - t["sl"]
+    assert [fr for _, _, fr in t["exits"]] == [0.5, 0.25, 0.25]
+    assert [px for _, px, _ in t["exits"]] == pytest.approx(
+        [t["entry"] + dist, t["entry"] + 2 * dist, t["entry"]])
+    assert t["reason"] == "BE"
+    assert t["r_gross"] == pytest.approx(0.5 * 1 + 0.25 * 2)
+    # Both profit-takes are limit orders: only the last quarter pays the taker fee and slippage.
+    stop_only = run_stream(sd, "15m", replace(LADDER, ladder_r=(), ladder_frac=()), record=True)[0][0]
+    assert t["cost_r"] < stop_only["cost_r"]
+
+
+def test_ladder_level_beyond_the_target_is_dropped_and_the_target_closes_the_rest():
+    closes, wicks = _retest_then([106.0, 106.0])
+    sd = symbol_from_5m("TEST", make_5m(closes, wicks))
+    t = run_stream(sd, "15m", replace(LADDER, tp_r_cap=1.5), record=True)[0][0]
+    dist = t["entry"] - t["sl"]
+    assert t["reason"] == "TP"
+    assert [fr for _, _, fr in t["exits"]] == [0.5, 0.5]
+    assert [px for _, px, _ in t["exits"]] == pytest.approx([t["entry"] + dist, t["entry"] + 1.5 * dist])
+    assert t["r_gross"] == pytest.approx(0.5 * 1 + 0.5 * 1.5)
+
+
+def test_ladder_stop_follows_the_middle_of_the_band_after_the_first_profit_take():
+    closes, wicks = _retest_then([104.0] * 30 + [90.0])
+    sd = symbol_from_5m("TEST", make_5m(closes, wicks))
+    e = sd.tfs["15m"]
+    t = run_stream(sd, "15m", replace(LADDER, ladder_r=(1.0, 5.0), tp_band_stop=0.5), record=True)[0][0]
+    last = len(closes) - 2
+    assert t["reason"] == "BAND"
+    assert [fr for _, _, fr in t["exits"]] == [0.5, 0.5]
+    assert t["exits"][1][1] == pytest.approx((e.upper[last] + e.lower[last]) / 2)
+    moves = [s[1] for s in t["stops"]]
+    assert moves == sorted(moves)
