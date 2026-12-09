@@ -84,6 +84,11 @@ SETUPS: dict[str, tuple[str, Params, str | None]] = {
     "15m groot 24u": ("15m", M, "big_24h"),
     "15m groot heet": ("15m", M, "big_hot"),
     "15m groot 24u heet": ("15m", M, "big_24h_hot"),
+    # 1h and 4h after a really big daily candle (see htf_all_rules.py); "vrij": the retest may
+    # come any time until the band breaks the other way, as on the daily chart.
+    "1h groot": ("1h", M, "intra_big"),
+    "4h groot": ("4h", M, "intra_big"),
+    "4h groot vrij": ("4h", replace(M, retest_window=0), "intra_big"),
 }
 ENTRIES = {"rand": 0.0, "midden": 0.5}
 # Profit ladder (user, 2026-12-09): half the position out at +1R, a quarter at +2R, the last

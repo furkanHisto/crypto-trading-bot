@@ -1145,6 +1145,86 @@ worden geen orders geplaatst.
   die munten geen nieuwe trade.
 * Opzet A levert zo weinig trades dat deze test pas na vele maanden iets zegt.
 
+## Alle regels samen op 1h en 4h, alleen BTC, ETH, SOL en BNB (getest op 2026-12-09)
+
+De gebruiker handelt alleen BTC, ETH, SOL en BNB. Vraag: wat doen alle regels en
+verbeteringen die tot nu toe besproken zijn op de 1h- en de 4h-retest?
+
+Script: `scripts/research/htf_all_rules.py` (`run`, `report`). Elke combinatie van de regels
+is doorgerekend (144 per timeframe):
+
+* venster: altijd · alleen in de 5 dagen na een echt grote dagcandle · alleen de eerste 24 uur;
+* doel: weekzones zoals nu · minder zones · dichtste grote dagtop of -bodem;
+* uitstap: zoals het was · stop naar het midden van de band na het doel · trap (50% op 1R,
+  25% op 2R, rest op het niveau) met de stop in het midden van de band · trap met de ruime stop;
+* instap: rand van de band · midden van de band;
+* wachten op de retest: hooguit 12 candles · zonder limiet.
+
+Regel voor regel opgeteld, gemiddelde R per trade na kosten (tussen haakjes de foutmarge):
+
+| Stap | 1h: trades | 1h: gem. R | 4h: trades | 4h: gem. R |
+|---|---|---|---|---|
+| Zoals het was | 1.864 | +0,05 (−0,04 tot +0,14) | 896 | +0,04 (−0,14 tot +0,25) |
+| + minder zones | 2.074 | +0,04 | 1.010 | −0,01 |
+| + trap, stop in het midden van de band | 2.583 | −0,02 (−0,07 tot +0,02) | 1.353 | −0,08 (−0,15 tot −0,01) |
+| + alleen 5 dagen na een echt grote dagcandle | 36 | +0,46 (+0,04 tot +0,73) | 3 | te weinig |
+| + alleen de eerste 24 uur | 4 | te weinig | 3 | te weinig |
+| 5 dagen, zonder wachtlimiet | 90 | +0,25 (−0,06 tot +0,49) | 30 | +0,53 (+0,16 tot +0,89) |
+
+Elke regel apart, tegenover "zoals het was":
+
+| Regel | 1h | 4h |
+|---|---|---|
+| Zoals het was | +0,05 | +0,04 |
+| Minder zones | +0,04 | −0,01 |
+| Doel = grote dagtop/-bodem | +0,04 | +0,08 |
+| Stop naar het midden van de band na het doel | +0,06 | −0,04 |
+| Trap, stop in het midden van de band | −0,02 | −0,05 |
+| Trap, ruime stop | 0,00 | −0,06 |
+| Instap in het midden van de band | +0,04 | +0,06 |
+| Wachten zonder limiet | +0,01 | +0,14 (−0,03 tot +0,35) |
+| Alleen 5 dagen na een echt grote dagcandle | +0,45 (24 trades) | 2 trades |
+| Alleen de eerste 24 uur | 3 trades | 2 trades |
+
+Per munt, "zoals het was": 1h BTC −0,10 · ETH +0,01 · SOL +0,15 · BNB +0,08; 4h BTC −0,24 ·
+ETH +0,17 · SOL +0,19 · BNB −0,02. Per periode: 1h 2020–22 +0,06, 2023+ +0,05; 4h 2020–22
++0,19, 2023+ −0,12.
+
+Wat hieruit volgt:
+
+1. **De gewone 1h- en 4h-retest is rond nul.** De foutmarge loopt aan beide kanten over nul.
+   Zonder de vijf beste trades is het totaal negatief (1h: totaal +97R, beste vijf +143R;
+   4h: totaal +37R, beste vijf +136R). BTC is op beide timeframes negatief.
+2. **De trap en de stop in het midden van de band helpen hier niet.** De trap brengt het
+   winstpercentage van 28–38% naar ongeveer 50%, maar het gemiddelde zakt onder nul; op 4h
+   ligt de hele foutmarge onder nul. Zelfde oorzaak als op de dagkaart: de enkele grote
+   winnaars betalen de rest, en de trap kapt die af.
+3. **Minder zones, instap in het midden, doel op de dagtop**: geen aantoonbaar verschil.
+4. **Alleen na een echt grote dagcandle** is het enige dat er goed uitziet, maar:
+   * er blijven heel weinig trades over: 1h 24 tot 90 in zeven jaar, 4h 2 tot 30. Na een
+     grote dagcandle komt de prijs zelden binnen 12 candles terug bij de 1h- of 4h-band;
+   * "de eerste 24 uur" geeft 3 of 4 trades: op 1h en 4h niet bruikbaar;
+   * **controle op tien munten die de gebruiker niet handelt** (ADA, AVAX, BCH, DOGE, DOT,
+     LINK, LTC, TRX, XRP, ZEC), zelfde regels: 1h met alle regels −0,11 (100 trades) tegenover
+     +0,46 op de vier munten; 4h zonder wachtlimiet −0,15 (103 trades) tegenover +0,53. Het
+     voordeel is daar dus weg. Het kan zijn dat het alleen op grote munten werkt, maar het
+     kan evengoed toeval zijn. Hetzelfde beeld bij de 5m-opzet van de papieren test: vier
+     munten +0,39R (85 trades), tien andere −0,01R (329 trades);
+   * er zijn 144 combinaties per timeframe bekeken: een paar goede uitkomsten horen daar
+     bij toeval tussen te zitten. Dit is de tiende testronde op dezelfde data.
+5. **Ter vergelijking, dezelfde vier munten op de twee opzetten van de papieren test**: 5m in
+   de eerste 24 uur na een grote dagcandle met de trap: 85 trades, +0,39R (BTC +0,49, ETH
+   +0,36, SOL +0,29, BNB +0,37); dag-retest met de grote dagtop als doel: 409 trades, +1,26R
+   (BTC +0,65, ETH +1,21, SOL +1,72, BNB +1,33).
+
+Conclusie: op 1h en 4h is er geen opzet die sterk genoeg is om naast de twee opzetten van de
+papieren test te zetten. De beste kandidaat is "4h-retest in de 5 dagen na een echt grote
+dagcandle, zonder wachtlimiet, met de trap" (30 trades, +0,53R), maar die zakt door de
+controle op de andere munten.
+
+Voorbeelden in `docs/voorbeelden/`: `p01…p06` (de laatste zes 1h-trades na een grote
+dagcandle, alle regels), `q01…q06` (de laatste zes 4h-trades, zonder wachtlimiet).
+
 ## Opnieuw draaien
 
 ```bash

@@ -14,9 +14,10 @@ Repository: <https://github.com/furkanHisto/crypto-trading-bot>, branch
 | Niveaus (toppen, bodems, weekzones) | `src/bandretest/levels.py` |
 | "Echt grote" dagdoorbraak en de volatiliteitsregels | `scripts/research/btc_setup_score.py` (`day_ctx`, `build_gates`) |
 | De tests van dit document | `scripts/research/entry_stop_variants.py` |
+| Alle regels op 1h en 4h, vier munten (5.7) | `scripts/research/htf_all_rules.py` |
 | Eerdere tests | `scripts/research/filter_check.py`, `scripts/research/big_break.py` |
 | Automatische tests van de code | `tests/test_bandretest.py` |
-| Alle eerdere uitkomsten | `docs/STRATEGIE.md`, `docs/REVIEW_VOOR_GEMINI.md` (50 genummerde zwakke punten) |
+| Alle eerdere uitkomsten | `docs/STRATEGIE.md`, `docs/REVIEW_VOOR_GEMINI.md` (56 genummerde zwakke punten) |
 | Voorbeeldgrafieken | `docs/voorbeelden/` |
 
 Inhoud: 1 wat de gebruiker wil · 2 het algoritme · 3 hoe er getest is · 4 mijn denkwijze ·
@@ -353,6 +354,53 @@ Stop zoals het was; BTC + ETH (12 andere munten):
 Met de trap en minder zones samen, 5m eerste 24 uur, BTC + ETH: 50 trades, +0,43R (marge
 +0,22 tot +0,61). Grafieken: `n_BTC_zones_nu_vs_minder.png`, `n_ETH_zones_nu_vs_minder.png`.
 
+### 5.7 Alle regels samen op 1h en 4h, alleen BTC, ETH, SOL en BNB
+
+De gebruiker handelt alleen deze vier munten. Script: `scripts/research/htf_all_rules.py`.
+Volledig kruis: venster (altijd · 5 dagen na een echt grote dagcandle · eerste 24 uur) ×
+doel (zones zoals nu · minder zones · grote dagtop) × uitstap (zoals het was · stop naar het
+midden van de band na het doel · trap met stop in het midden · trap met ruime stop) × instap
+(rand · midden) × wachttijd op de retest (12 candles · geen limiet): 144 combinaties per
+timeframe.
+
+Regel voor regel opgeteld:
+
+| Stap | 1h: trades | 1h: gem. R | 4h: trades | 4h: gem. R |
+|---|---|---|---|---|
+| Zoals het was | 1.864 | +0,05 (−0,04 tot +0,14) | 896 | +0,04 (−0,14 tot +0,25) |
+| + minder zones | 2.074 | +0,04 | 1.010 | −0,01 |
+| + trap, stop in het midden van de band | 2.583 | −0,02 (−0,07 tot +0,02) | 1.353 | −0,08 (−0,15 tot −0,01) |
+| + alleen 5 dagen na een echt grote dagcandle | 36 | +0,46 (+0,04 tot +0,73) | 3 | te weinig |
+| + alleen de eerste 24 uur | 4 | te weinig | 3 | te weinig |
+| 5 dagen, zonder wachtlimiet | 90 | +0,25 (−0,06 tot +0,49) | 30 | +0,53 (+0,16 tot +0,89) |
+
+Elke regel apart (alleen die ene regel veranderd): 1h minder zones +0,04 · dagtop +0,04 ·
+stop midden na doel +0,06 · trap midden −0,02 · trap ruim 0,00 · instap midden +0,04 · geen
+wachtlimiet +0,01 · venster 5 dagen +0,45 (24 trades). 4h: −0,01 · +0,08 · −0,04 · −0,05 ·
+−0,06 · +0,06 · +0,14 · venster 5 dagen 2 trades.
+
+Per munt, zoals het was: 1h BTC −0,10, ETH +0,01, SOL +0,15, BNB +0,08; 4h BTC −0,24, ETH
++0,17, SOL +0,19, BNB −0,02. Zonder de vijf beste trades is het totaal op beide timeframes
+negatief (1h +97R totaal, beste vijf +143R; 4h +37R, beste vijf +136R).
+
+Controle op tien munten die de gebruiker niet handelt (ADA, AVAX, BCH, DOGE, DOT, LINK, LTC,
+TRX, XRP, ZEC), vier munten → tien andere:
+
+| Opzet | vier munten | tien andere |
+|---|---|---|
+| 1h zoals het was | +0,05 (1.864) | 0,00 (5.801) |
+| 1h trap, stop midden | −0,02 (2.321) | −0,02 (7.085) |
+| 1h alle regels, venster 5 dagen | +0,46 (36) | −0,11 (100) |
+| 1h idem, zonder wachtlimiet | +0,25 (90) | −0,03 (273) |
+| 1h beste cel (5 dagen, dagtop, instap midden, geen limiet) | +0,71 (75) | −0,15 (255) |
+| 4h zoals het was | +0,04 (896) | +0,06 (2.561) |
+| 4h trap, stop midden | −0,05 (1.179) | −0,02 (3.353) |
+| 4h alle regels, venster 5 dagen, zonder wachtlimiet | +0,53 (30) | −0,15 (103) |
+| 4h zonder wachtlimiet (verder zoals het was) | +0,14 (1.268) | +0,03 (3.692) |
+
+Dezelfde vier munten op de twee opzetten van de papieren test: 5m eerste 24 uur met de trap
+85 trades, +0,39R; dag-retest met de grote dagtop als doel 409 trades, +1,26R.
+
 ## 6. Conclusies die ik eruit trek
 
 1. **Stop naar het midden van de band na het eerste doel** (regel van de gebruiker):
@@ -398,10 +446,15 @@ Met de trap en minder zones samen, 5m eerste 24 uur, BTC + ETH: 50 trades, +0,43
 9. **Samengevat wijst alles dezelfde kant op**: snel winst nemen werkt voor de korte trades
    na een grote dagcandle; laten lopen werkt voor de dagkaart. Eén uitstapregel voor alle
    timeframes bestaat in deze data niet.
+10. **1h en 4h op de vier munten van de gebruiker (5.7)**: de gewone retest is rond nul en
+   hangt aan vijf trades; de trap en de stop in het midden van de band maken hem slechter
+   (4h aantoonbaar); alleen "na een echt grote dagcandle" ziet er goed uit, maar met 24–90
+   trades (1h) of 2–30 trades (4h) in zeven jaar, en op de tien controlemunten is het
+   voordeel weg. Ik zie hier geen opzet die een papieren test waard is.
 
 ## 7. Kritiek op mijn eigen werk
 
-1. **Te veel testrondes op dezelfde data.** Negen rondes, tientallen varianten, altijd
+1. **Te veel testrondes op dezelfde data.** Tien rondes, tientallen varianten, altijd
    dezelfde zeven jaar. Elke "beste variant" is daardoor te mooi voorgesteld. Er is geen
    stuk data dat ik nog nooit heb gezien.
 2. **De varianten hebben niet dezelfde trades.** Er is één positie tegelijk per TF. Een
@@ -435,6 +488,10 @@ Met de trap en minder zones samen, 5m eerste 24 uur, BTC + ETH: 50 trades, +0,43
 13. **Eerdere fout van mij**: een testtrade (een short) stond in een voorbeeldgrafiek alsof
     de bot hem zo handelde. Dat is rechtgezet, maar het laat zien dat de grafieken en de
     regels niet vanzelf overeenkomen.
+14. **144 combinaties per timeframe in 5.7.** De beste cellen zijn deels toeval; de
+    controle op tien andere munten laat het voordeel van het venster verdwijnen. De regel
+    "wachten zonder limiet" is toegevoegd nadat het venster op 4h bijna geen trades gaf:
+    bijsturen op de uitkomst.
 
 ## 8. Wat er beter kan
 
@@ -488,6 +545,11 @@ Met de trap en minder zones samen, 5m eerste 24 uur, BTC + ETH: 50 trades, +0,43
    stop op de dagkaart. Is dat een echt patroon of het gevolg van negen rondes zoeken?
 10. **Fouten in de regels** van hoofdstuk 2 ten opzichte van wat een band-retest hoort te
    zijn.
+11. **5.7.** Is het verschil tussen de vier munten en de tien controlemunten bij het venster
+   "na een echt grote dagcandle" een reden om het hele venster te wantrouwen, ook voor de
+   5m-opzet van de papieren test? Daar is het beeld hetzelfde: vier munten +0,39R (85
+   trades), tien andere −0,01R (329 trades). Daartegenover: de regels zijn afgesteld op BTC
+   en ETH, en SOL (+0,29) en BNB (+0,37) zijn daar niet bij gebruikt en toch positief.
 
 ## 10. Zelf narekenen
 
@@ -499,6 +561,9 @@ python scripts/research/entry_stop_variants.py plot --entry rand --stop na_tp_mi
 python scripts/research/entry_stop_variants.py plot-hot --out docs/voorbeelden
 python scripts/research/entry_stop_variants.py plot-trades --setup "5m groot 24u" --stop trap_midden --prefix l --out docs/voorbeelden
 python scripts/research/entry_stop_variants.py plot-zones --out docs/voorbeelden
+python scripts/research/htf_all_rules.py run --out htf.csv
+python scripts/research/htf_all_rules.py report --trades htf.csv
+python scripts/research/htf_all_rules.py run --symbols ADAUSDT,AVAXUSDT,BCHUSDT,DOGEUSDT,DOTUSDT,LINKUSDT,LTCUSDT,TRXUSDT,XRPUSDT,ZECUSDT --out htf_andere.csv
 ```
 
 De data (Binance-archief, map `data/binance/`) staat niet in de repository; het

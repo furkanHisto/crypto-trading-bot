@@ -608,3 +608,30 @@ Zwakke punten:
 50. "Minder zones" verandert het resultaat niet in een vaste richting; de keuze voor
     `zone_touch=False` is dus een smaakkeuze tot de gebruiker zijn eigen niveaus heeft
     aangeleverd.
+
+## 18. Alle regels samen op 1h en 4h, vier munten (toegevoegd op 2026-12-09)
+
+Code: `scripts/research/htf_all_rules.py`; opzetten `1h groot`, `4h groot`, `4h groot vrij` in
+`scripts/research/entry_stop_variants.py` (voor de grafieken). Uitkomsten: `docs/STRATEGIE.md`,
+hoofdstuk "Alle regels samen op 1h en 4h", en `docs/VRAAG_AAN_GEMINI.md`, 5.7.
+
+Opzet: BTC, ETH, SOL, BNB; 1h en 4h; volledig kruis van venster (3) × doel/zones (3) ×
+uitstap (4) × instap (2) × wachttijd (2) = 144 combinaties per timeframe.
+
+Zwakke punten:
+
+51. 144 combinaties per timeframe op dezelfde zeven jaar: de beste cellen (tot +0,71R) zijn
+    naar verwachting deels toeval. Er is geen correctie voor het aantal vergelijkingen.
+52. Het venster "na een echt grote dagcandle" is positief op de vier munten en negatief op
+    de tien controlemunten (1h +0,46 tegen −0,11; 4h +0,53 tegen −0,15). Dat is een sterke
+    aanwijzing voor toeval of voor een effect dat alleen op grote munten bestaat; de data
+    kan die twee niet uit elkaar houden.
+53. De cellen overlappen: dezelfde instappen komen in veel combinaties terug. De
+    "gemiddelden per regel" tellen dus dezelfde trades vele keren.
+54. De gewone 1h- en 4h-retest hangt aan vijf trades: zonder de beste vijf is het totaal
+    negatief op beide timeframes.
+55. De wachttijd zonder limiet is een nieuwe regel die pas is toegevoegd toen bleek dat het
+    venster op 4h bijna geen trades gaf. Dat is bijsturen op de uitkomst.
+56. Vier munten is weinig en ze bewegen samen: een grote dagcandle op BTC is meestal ook een
+    grote dagcandle op ETH, SOL en BNB. Het aantal onafhankelijke gebeurtenissen is dus
+    kleiner dan het aantal trades.
