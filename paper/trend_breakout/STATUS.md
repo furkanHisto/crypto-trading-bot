@@ -1,6 +1,6 @@
 # Papieren test trendstrategie
 
-Stand na de dagcandle van **2026-12-07** (gesloten om 00:00 UTC de dag erna). Bijgewerkt op 2026-12-09 12:40 UTC.
+Stand na de dagcandle van **2026-12-09** (gesloten om 00:00 UTC de dag erna). Bijgewerkt op 2026-12-10 12:40 UTC.
 
 Dit is een test op papier: er worden geen orders geplaatst en er is geen echt geld mee gemoeid.
 
@@ -30,14 +30,14 @@ Nog geen.
 
 | Munt | Kant | Slotkoers | Signaal bij slot voorbij | Nog te gaan |
 |---|---|---|---|---|
-| TRXUSDT | short | 0,2658 | 0,2537 | 4,6% |
-| LINKUSDT | short | 7,41 | 6,86 | 7,5% |
-| ZECUSDT | short | 740,25 | 662,49 | 10,5% |
-| KAVAUSDT | short | 0,02222 | 0,01988 | 10,5% |
-| AVAXUSDT | short | 5,57 | 4,98 | 10,6% |
-| FILUSDT | short | 0,4027 | 0,3588 | 10,9% |
-| LTCUSDT | short | 35,03 | 31,01 | 11,5% |
-| BNBUSDT | short | 450,32 | 398,55 | 11,5% |
+| TRXUSDT | short | 0,2717 | 0,2537 | 6,6% |
+| LINKUSDT | short | 7,55 | 6,86 | 9,2% |
+| FILUSDT | short | 0,4022 | 0,3588 | 10,8% |
+| NEARUSDT | short | 2,81 | 2,50 | 11,0% |
+| BNBUSDT | short | 458,22 | 398,55 | 13,0% |
+| LTCUSDT | short | 35,88 | 31,01 | 13,6% |
+| AVAXUSDT | short | 5,78 | 4,98 | 13,7% |
+| ATOMUSDT | short | 1,01 | 0,872 | 13,9% |
 
 ## Opmerkingen
 
