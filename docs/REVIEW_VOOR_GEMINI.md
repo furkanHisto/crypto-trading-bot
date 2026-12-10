@@ -635,3 +635,26 @@ Zwakke punten:
 56. Vier munten is weinig en ze bewegen samen: een grote dagcandle op BTC is meestal ook een
     grote dagcandle op ETH, SOL en BNB. Het aantal onafhankelijke gebeurtenissen is dus
     kleiner dan het aantal trades.
+
+## 19. Dagkaart: fix en ablatie met vijf modules (toegevoegd op 2026-12-10)
+
+Code: `scripts/research/ablation_1d_v3.py`, `src/bandretest/filters.py`, nieuwe schakelaars
+in `src/bandretest/engine.py` (`sl_atr_mult`, `veto`, `counter`, `counter_risk_mult`), tests
+in `tests/test_bandretest_v3.py`. Verslag: `docs/ABLATION_1D_V3.md`.
+
+Zwakke punten:
+
+57. Elfde ronde op dezelfde data. 2024–2026 heet hier "out-of-sample", maar is in eerdere
+    rondes al vele keren bekeken.
+58. De keuzeregel voor de combinatie kijkt naar totale R, en die hangt aan vijf trades. Een
+    filter dat toevallig één reuzentrade tegenhoudt "werkt niet", een filter dat hem
+    toevallig doorlaat wel. De regel is vooraf vastgelegd, maar hij meet vooral dat toeval.
+59. De reuzentrades hebben de minimale stop van 2% op een dagkaart waar één dag vaak 4–6%
+    beweegt. De R-getallen zijn daardoor groot; of zo'n stop in het echt net zo vaak blijft
+    staan als in de 5m-simulatie is niet aangetoond.
+60. Module A is in R vergeleken. Met een stop van 10–15% is 1R veel groter; de vergelijking
+    zegt dus vooral dat de krappe stop de hefboom op de winnaars levert.
+61. ZEC bepaalt 2024–2026. Zonder ZEC is de baseline daar niet van nul te onderscheiden.
+62. De regime-test (E) heeft per bearjaar 16 tot 67 trades op vijf munten die samen bewegen.
+63. De papieren test draait nog op de oude doorbraakregel; de fix is daar niet doorgevoerd.
+

@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "description": "Geplande Amerikaanse macro-momenten (FOMC-rentebesluit, CPI-cijfer). Op de UTC-dag van zo'n moment handelt de bot de munten onder 'symbols' met 'risk_multiplier' keer het normale risico. De lijst 'events' is met opzet leeg: vul alleen momenten in die uit een officiele kalender komen en zet de bron erbij.",
+  "rule": {
+    "risk_multiplier": 0.5,
+    "symbols": ["SOLUSDT", "ZECUSDT"]
+  },
+  "event_format": {
+    "type": "FOMC of CPI",
+    "time_utc": "tijdstip van de publicatie in UTC, ISO 8601 met Z, bijvoorbeeld JJJJ-MM-DDTUU:MM:00Z",
+    "source": "webadres van de officiele kalender waar dit moment staat (verplicht)"
+  },
+  "events": []
+}

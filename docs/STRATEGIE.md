@@ -1225,6 +1225,22 @@ controle op de andere munten.
 Voorbeelden in `docs/voorbeelden/`: `p01…p06` (de laatste zes 1h-trades na een grote
 dagcandle, alle regels), `q01…q06` (de laatste zes 4h-trades, zonder wachtlimiet).
 
+## Dagkaart: fix van de doorbraakregel en vijf modules (getest op 2026-12-10)
+
+5m, 15m, 1h en 4h liggen stil. Volledig verslag: `docs/ABLATION_1D_V3.md`.
+
+* Baseline = de dagopzet van de papieren test met één wijziging: pas een hele dagcandle
+  voorbij de band is een doorbraak. Dat haalt de fakeout van ETH 4–5 nov 2026 weg en 25–30%
+  van de trades; de totale winst blijft ongeveer gelijk.
+* Vijf modules los getest op BTC, ETH, SOL, BNB, ZEC (controle: 8 andere munten): ATR-stop,
+  band-breedte, funding, ALT/BTC, EMA 200 (streng en asymmetrisch). Geen enkele verhoogt de
+  totale R van 2020–2023 met én zonder ZEC; de combinatie is dus de baseline zelf.
+* Baseline, primaire munten: 2020–2023 +456R (200 trades), 2024–2026 +179R (209 trades),
+  zonder ZEC +31R (153 trades, interval −0,12 tot +0,64R per trade). Zonder de beste vijf
+  trades per periode: +47R en −22R.
+* Oordeel: fix houden, geen module toevoegen, niet met echt geld handelen, papieren test
+  laten lopen.
+
 ## Opnieuw draaien
 
 ```bash

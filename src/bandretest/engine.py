@@ -45,6 +45,7 @@ from src.indicators.mwhalekiller import compute_mwhalekiller
 
 ENTRY_TFS = ("15m", "1h", "4h")  # default set; "5m" and "1d" are also accepted by run_stream
 EXEC_TF = "5m"
+LONG_BIT, SHORT_BIT = 1, 2  # bits of run_stream's ``veto`` and ``counter`` masks
 TARGET_TFS = {
     "5m": ("15m", "1h", "4h", "1d"),
     "15m": ("1h", "4h", "1d"),
@@ -74,6 +75,11 @@ class Params:
     sl_buffer_pct: float = 0.001  # stop this far beyond the far side of the band
     sl_max_pct: float = 0.01  # stop never further than this from entry
     sl_min_pct: float = 0.0  # stop never closer than this to entry (0 = off)
+    # Stop from volatility instead of from the band: the stop sits ``sl_atr_mult`` x ATR
+    # (Wilder, ``sl_atr_period`` candles of the entry timeframe, value of the last closed
+    # candle) from the entry. ``sl_min_pct``/``sl_max_pct`` still bound it. 0 = off.
+    sl_atr_mult: float = 0.0
+    sl_atr_period: int = 14
     retest_window: int = 12  # 0 = no limit: the setup lasts until the band breaks the other way
     max_retests: int = 3  # 0 = unlimited
     # First retest that may be traded. 2 = wait until the first retest has held (price
@@ -134,6 +140,11 @@ class Params:
     # (``runner_trail``). Example: ladder_r=(1, 2), ladder_frac=(0.5, 0.25).
     ladder_r: tuple[float, ...] = ()
     ladder_frac: tuple[float, ...] = ()
+    # Trades that run_stream's ``counter`` argument marks as counter-trend (for instance
+    # against the EMA-200 regime). With the two-step exit such a trade has no runner: the
+    # whole position leaves at the target or at the tight trail, and without a target it is
+    # skipped. Its result is to be weighted with this factor (column ``risk_mult``).
+    counter_risk_mult: float = 1.0
     # "band": the exits above. "structural": break-even after a close at ``st_be_r`` R
     # (entry plus a fee buffer), half out at ``st_partial_r`` R, then the stop trails behind
     # the last confirmed swing low/high of the entry timeframe minus/plus an ATR buffer, and
@@ -353,11 +364,17 @@ def run_stream(
     manual_zones: ZoneSet | None = None,
     record: bool = False,
     gate: np.ndarray | None = None,
+    veto: np.ndarray | None = None,
+    counter: np.ndarray | None = None,
 ) -> tuple[list[dict], dict]:
     """Run the strategy on one symbol and one entry timeframe.
 
     ``gate`` (optional, one value per entry candle): the only direction that may be opened
     at that candle (+1 long, -1 short, 0 nothing). It must be known at the candle's open.
+
+    ``veto`` and ``counter`` (optional, one bit mask per entry candle, known at its open):
+    bit ``LONG_BIT`` is about longs, bit ``SHORT_BIT`` about shorts. ``veto`` forbids that
+    direction at that candle; ``counter`` marks it as counter-trend (``Params.counter_risk_mult``).
 
     Returns ``(trades, stats)``: one dict per trade, plus counters of skipped retests.
     """
@@ -408,11 +425,22 @@ def run_stream(
     trades: list[dict] = []
     stats = {"breakouts": [], "retests": 0, "skip_busy": 0, "skip_filter_htf": 0, "skip_zone": 0, "skip_zone_flip": 0, "skip_trend": 0,
              "skip_rr": 0, "skip_sl": 0, "skip_nodata": 0, "skip_gate": 0}
+    stats.update(skip_veto=0, skip_counter=0)
     gate_l = gate.tolist() if gate is not None else None
+    veto_l = veto.tolist() if veto is not None else None
+    counter_l = counter.tolist() if counter is not None else None
+    sl_atr = wilder_atr(e.h, e.l, e.c, p.sl_atr_period).tolist() if p.sl_atr_mult > 0 else None
 
     def decide(j_dec: int, d: int, fill: float, band_far: float):
         """Apply stop, filters and target at decision candle ``j_dec``. None -> skip."""
-        sl = band_far * (1.0 - d * p.sl_buffer_pct)
+        if sl_atr is not None:
+            atr = sl_atr[j_dec - 1]  # the last candle closed before the decision candle
+            if math.isnan(atr):
+                stats["skip_nodata"] += 1
+                return None
+            sl = fill - d * p.sl_atr_mult * atr
+        else:
+            sl = band_far * (1.0 - d * p.sl_buffer_pct)
         cap = fill * (1.0 - d * p.sl_max_pct)
         sl = max(sl, cap) if d == 1 else min(sl, cap)
         dist = (fill - sl) * d
@@ -540,14 +568,14 @@ def run_stream(
         return res
 
     def simulate(j: int, q0: int, d: int, fill: float, sl: float, dist: float,
-                 target: float | None, intrabar: bool) -> dict:
+                 target: float | None, intrabar: bool, runner: bool = True) -> dict:
         """Walk 5m candles from fill candle ``q0`` (inside entry candle ``j``) until flat."""
         if p.exit_policy == "structural":
             return simulate_structural(j, q0, d, fill, sl, dist, intrabar)
         if p.ladder_r:
             return simulate_ladder(j, q0, d, fill, sl, dist, target, intrabar)
         if p.two_step:
-            return simulate_two_step(j, q0, d, fill, sl, dist, target, intrabar)
+            return simulate_two_step(j, q0, d, fill, sl, dist, target, intrabar, runner)
         stop, stop_kind = sl, "SL"
         be_done = False
         best = fill
@@ -620,14 +648,17 @@ def run_stream(
         return settle(q0, d, fill, dist, intrabar, parts, reason, exit_q, stops)
 
     def simulate_two_step(j: int, q0: int, d: int, fill: float, sl: float, dist: float,
-                          target: float | None, intrabar: bool) -> dict:
-        """Like ``simulate``, with a first half (target / tight trail) and a runner (wide trail)."""
+                          target: float | None, intrabar: bool, runner: bool = True) -> dict:
+        """Like ``simulate``, with a first half (target / tight trail) and a runner (wide trail).
+
+        ``runner=False``: there is no runner; the whole position is the "first half".
+        """
         hname = FILTER_TF[tf]
         h_far = sd.tfs[hname].lower if d == 1 else sd.tfs[hname].upper
         h_idx = htf_idx[hname]
         stop1 = stop2 = sl
         kind1 = kind2 = "SL"
-        fr1 = fr2 = 0.5
+        fr1, fr2 = (0.5, 0.5) if runner else (1.0, 0.0)
         be_done = False
         best = fill
         lock_px: float | None = None
@@ -876,11 +907,19 @@ def run_stream(
         if gate_l is not None and gate_l[j_dec] != d:
             stats["skip_gate"] += 1
             return None
+        bit = LONG_BIT if d == 1 else SHORT_BIT
+        if veto_l is not None and veto_l[j_dec] & bit:
+            stats["skip_veto"] += 1
+            return None
+        is_counter = counter_l is not None and bool(counter_l[j_dec] & bit)
         dec = decide(j_dec, d, fill, band_far)
         if dec is None:
             return None
         sl, dist, target, kind, confluence = dec
-        res = simulate(j, q0, d, fill, sl, dist, target, intrabar)
+        if is_counter and p.two_step and target is None:
+            stats["skip_counter"] += 1
+            return None
+        res = simulate(j, q0, d, fill, sl, dist, target, intrabar, runner=not is_counter)
         trades.append(
             {
                 "symbol": sd.symbol,
@@ -896,6 +935,8 @@ def run_stream(
                 "retest_no": retest_no,
                 "break_ns": e_close_ns[setup_start],
                 "confluence": confluence,
+                "counter": is_counter,
+                "risk_mult": p.counter_risk_mult if is_counter else 1.0,
                 **res,
             }
         )

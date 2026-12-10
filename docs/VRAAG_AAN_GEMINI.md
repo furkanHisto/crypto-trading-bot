@@ -17,7 +17,7 @@ Repository: <https://github.com/furkanHisto/crypto-trading-bot>, branch
 | Alle regels op 1h en 4h, vier munten (5.7) | `scripts/research/htf_all_rules.py` |
 | Eerdere tests | `scripts/research/filter_check.py`, `scripts/research/big_break.py` |
 | Automatische tests van de code | `tests/test_bandretest.py` |
-| Alle eerdere uitkomsten | `docs/STRATEGIE.md`, `docs/REVIEW_VOOR_GEMINI.md` (56 genummerde zwakke punten) |
+| Alle eerdere uitkomsten | `docs/STRATEGIE.md`, `docs/REVIEW_VOOR_GEMINI.md` (63 genummerde zwakke punten) |
 | Voorbeeldgrafieken | `docs/voorbeelden/` |
 
 Inhoud: 1 wat de gebruiker wil · 2 het algoritme · 3 hoe er getest is · 4 mijn denkwijze ·
@@ -400,6 +400,15 @@ TRX, XRP, ZEC), vier munten → tien andere:
 
 Dezelfde vier munten op de twee opzetten van de papieren test: 5m eerste 24 uur met de trap
 85 trades, +0,39R; dag-retest met de grote dagtop als doel 409 trades, +1,26R.
+
+### 5.8 Dagkaart: fix van de doorbraakregel en vijf modules (2026-12-10)
+
+Volledig verslag met alle tabellen: `docs/ABLATION_1D_V3.md`. Kort: met de hele-candle-regel
+op de dagkaart 25–30% minder trades en ongeveer dezelfde totale R; de modules ATR-stop,
+band-breedte, funding, ALT/BTC en EMA 200 verhogen geen van alle de totale R van 2020–2023
+op BTC, ETH, SOL, BNB, ZEC met én zonder ZEC. De baseline hangt aan vijf trades per periode
+en is in 2024–2026 zonder ZEC niet van nul te onderscheiden (+0,21R, interval −0,12 tot
++0,64).
 
 ## 6. Conclusies die ik eruit trek
 
