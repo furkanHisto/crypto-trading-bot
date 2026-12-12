@@ -1,10 +1,10 @@
 # Papieren test band-retest
 
-Stand na de candles tot en met **2026-12-10** (UTC). Bijgewerkt op 2026-12-11 12:54 UTC.
+Stand na de candles tot en met **2026-12-11** (UTC). Bijgewerkt op 2026-12-12 12:53 UTC.
 
 Dit is een test op papier: er worden geen orders geplaatst en er is geen echt geld mee gemoeid.
 
-De regels staan vast sinds 2026-12-09. De test telt trades vanaf 2026-12-06: de eerste candle die in geen enkele backtest is gebruikt. Dat is nu 5 dagen.
+De regels staan vast sinds 2026-12-09. De test telt trades vanaf 2026-12-06: de eerste candle die in geen enkele backtest is gebruikt. Dat is nu 6 dagen.
 
 ## De twee opzetten
 
@@ -41,7 +41,7 @@ Dicht voor alle munten: er was de laatste 24 uur nergens een echt grote dagcandl
 
 | Opzet | Munt | Kant | Instap (UTC) | Prijs | Eerste stop | Doel | Stop nu | Al gesloten | Stand nu |
 |---|---|---|---|---|---|---|---|---|---|
-| B | ZEC | short | 2026-12-09 13:25 | 798,64 | 878,50 | 662,49 | 878,50 | 0% | +0,62R |
+| B | ZEC | short | 2026-12-09 13:25 | 798,64 | 878,50 | 662,49 | 798,64 | 0% | +1,01R |
 
 ## Gesloten trades (0)
 
@@ -51,14 +51,14 @@ Nog geen.
 
 | Opzet | Munt | Kant | Instap (UTC) | Prijs | Eerste stop | Doel | Stand nu |
 |---|---|---|---|---|---|---|---|
-| B | ADA | short | 2026-10-13 03:30 | 0,2373 | 0,2498 | 0,1901 | +6,42R |
-| B | AVAX | short | 2026-10-17 02:00 | 9,97 | 10,71 | 7,17 | +4,88R |
-| B | LTC | short | 2026-10-21 00:05 | 61,70 | 64,23 | 50,13 | +7,46R |
-| B | XRP | short | 2026-10-21 14:50 | 1,39 | 1,41 | 1,25 | +13,63R |
-| B | SOL | short | 2026-10-21 15:30 | 108,79 | 111,50 | 95,72 | +11,87R |
-| B | LINK | short | 2026-10-21 15:50 | 12,69 | 13,11 | 10,61 | +9,30R |
-| B | DOGE | short | 2026-10-29 16:05 | 0,08108 | 0,08334 | 0,0676 | +10,63R |
-| B | BTC | short | 2026-11-04 15:05 | 80.424 | 82.032 | 74.909 | +12,22R |
-| B | BCH | short | 2026-11-27 02:05 | 216,68 | 232,18 | 180,61 | +2,27R |
+| B | ADA | short | 2026-10-13 03:30 | 0,2373 | 0,2498 | 0,1901 | +6,40R |
+| B | AVAX | short | 2026-10-17 02:00 | 9,97 | 10,71 | 7,17 | +4,82R |
+| B | LTC | short | 2026-10-21 00:05 | 61,70 | 64,23 | 50,13 | +6,93R |
+| B | XRP | short | 2026-10-21 14:50 | 1,39 | 1,41 | 1,25 | +13,74R |
+| B | SOL | short | 2026-10-21 15:30 | 108,79 | 111,50 | 95,72 | +11,99R |
+| B | LINK | short | 2026-10-21 15:50 | 12,69 | 13,11 | 10,61 | +9,24R |
+| B | DOGE | short | 2026-10-29 16:05 | 0,08108 | 0,08334 | 0,0676 | +10,55R |
+| B | BTC | short | 2026-11-04 15:05 | 80.424 | 82.032 | 74.909 | +12,20R |
+| B | BCH | short | 2026-11-27 02:05 | 216,68 | 232,18 | 180,61 | +2,05R |
 
 Zolang zo'n positie open staat, opent de bot op die munt en timeframe geen nieuwe.
