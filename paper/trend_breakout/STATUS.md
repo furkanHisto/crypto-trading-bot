@@ -1,6 +1,6 @@
 # Papieren test trendstrategie
 
-Stand na de dagcandle van **2026-12-10** (gesloten om 00:00 UTC de dag erna). Bijgewerkt op 2026-12-11 12:40 UTC.
+Stand na de dagcandle van **2026-12-11** (gesloten om 00:00 UTC de dag erna). Bijgewerkt op 2026-12-12 12:40 UTC.
 
 Dit is een test op papier: er worden geen orders geplaatst en er is geen echt geld mee gemoeid.
 
@@ -30,14 +30,14 @@ Nog geen.
 
 | Munt | Kant | Slotkoers | Signaal bij slot voorbij | Nog te gaan |
 |---|---|---|---|---|
-| LINKUSDT | short | 7,17 | 6,86 | 4,4% |
-| NEARUSDT | short | 2,62 | 2,50 | 4,6% |
-| TRXUSDT | short | 0,2682 | 0,2537 | 5,4% |
-| FILUSDT | short | 0,3867 | 0,3588 | 7,2% |
-| BNBUSDT | short | 440,88 | 398,55 | 9,6% |
-| UNIUSDT | short | 3,73 | 3,37 | 9,7% |
-| DASHUSDT | short | 28,50 | 25,51 | 10,5% |
-| SOLUSDT | short | 57,94 | 51,74 | 10,7% |
+| NEARUSDT | short | 2,56 | 2,50 | 2,7% |
+| LINKUSDT | short | 7,23 | 6,86 | 5,1% |
+| TRXUSDT | short | 0,2676 | 0,2537 | 5,2% |
+| ZECUSDT | short | 717,13 | 662,49 | 7,6% |
+| FILUSDT | short | 0,3963 | 0,3588 | 9,5% |
+| SOLUSDT | short | 57,28 | 51,74 | 9,7% |
+| DASHUSDT | short | 28,43 | 25,51 | 10,3% |
+| BNBUSDT | short | 445,90 | 398,55 | 10,6% |
 
 ## Opmerkingen
 
