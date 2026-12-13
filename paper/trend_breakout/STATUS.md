@@ -1,6 +1,6 @@
 # Papieren test trendstrategie
 
-Stand na de dagcandle van **2026-12-11** (gesloten om 00:00 UTC de dag erna). Bijgewerkt op 2026-12-12 12:40 UTC.
+Stand na de dagcandle van **2026-12-12** (gesloten om 00:00 UTC de dag erna). Bijgewerkt op 2026-12-13 12:40 UTC.
 
 Dit is een test op papier: er worden geen orders geplaatst en er is geen echt geld mee gemoeid.
 
@@ -16,7 +16,11 @@ Dit is een test op papier: er worden geen orders geplaatst en er is geen echt ge
 
 ## Nieuwe signalen
 
-Geen.
+Instap op de openingskoers van 2026-12-13 (00:00 UTC). De prijs hieronder is de laatste slotkoers; de echte instapprijs staat in de volgende update.
+
+| Munt | Richting | Slotkoers | Stop | Afstand tot stop | Inzet (risico) |
+|---|---|---|---|---|---|
+| NEARUSDT | short | 2,47 | 3,39 | 36,9% | $50,00 |
 
 ## Open posities (0)
 
@@ -30,14 +34,14 @@ Nog geen.
 
 | Munt | Kant | Slotkoers | Signaal bij slot voorbij | Nog te gaan |
 |---|---|---|---|---|
-| NEARUSDT | short | 2,56 | 2,50 | 2,7% |
-| LINKUSDT | short | 7,23 | 6,86 | 5,1% |
-| TRXUSDT | short | 0,2676 | 0,2537 | 5,2% |
-| ZECUSDT | short | 717,13 | 662,49 | 7,6% |
-| FILUSDT | short | 0,3963 | 0,3588 | 9,5% |
-| SOLUSDT | short | 57,28 | 51,74 | 9,7% |
-| DASHUSDT | short | 28,43 | 25,51 | 10,3% |
-| BNBUSDT | short | 445,90 | 398,55 | 10,6% |
+| LINKUSDT | short | 7,12 | 6,86 | 3,7% |
+| TRXUSDT | short | 0,2727 | 0,2537 | 7,0% |
+| ZECUSDT | short | 714,62 | 662,49 | 7,3% |
+| FILUSDT | short | 0,3916 | 0,3588 | 8,4% |
+| DASHUSDT | short | 28,12 | 25,51 | 9,3% |
+| SOLUSDT | short | 57,09 | 51,74 | 9,4% |
+| CRVUSDT | short | 0,1261 | 0,1128 | 10,5% |
+| ADAUSDT | short | 0,1233 | 0,1101 | 10,7% |
 
 ## Opmerkingen
 
