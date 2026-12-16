@@ -1,6 +1,6 @@
 # Papieren test trendstrategie
 
-Stand na de dagcandle van **2026-12-14** (gesloten om 00:00 UTC de dag erna). Bijgewerkt op 2026-12-15 12:41 UTC.
+Stand na de dagcandle van **2026-12-15** (gesloten om 00:00 UTC de dag erna). Bijgewerkt op 2026-12-16 12:40 UTC.
 
 Dit is een test op papier: er worden geen orders geplaatst en er is geen echt geld mee gemoeid.
 
@@ -16,19 +16,16 @@ Dit is een test op papier: er worden geen orders geplaatst en er is geen echt ge
 
 ## Nieuwe signalen
 
-Instap op de openingskoers van 2026-12-15 (00:00 UTC). De prijs hieronder is de laatste slotkoers; de echte instapprijs staat in de volgende update.
+Geen.
 
-| Munt | Richting | Slotkoers | Stop | Afstand tot stop | Inzet (risico) |
-|---|---|---|---|---|---|
-| ZECUSDT | short | 633,06 | 917,55 | 44,9% | $50,00 |
-
-## Open posities (1)
+## Open posities (2)
 
 | Munt | Richting | Instap | Instapprijs | Positie | Stop nu | Slotkoers | Resultaat nu | Bij de stop |
 |---|---|---|---|---|---|---|---|---|
-| NEARUSDT | short | 2026-12-13 | 2,47 | $135 | 3,39 | 2,30 | +0,19 R ($9,61) | -1,00 R |
+| NEARUSDT | short | 2026-12-13 | 2,47 | $135 | 3,39 | 2,33 | +0,15 R ($7,48) | -1,00 R |
+| ZECUSDT | short | 2026-12-15 | 632,88 | $111 | 917,55 | 617,82 | +0,05 R ($2,58) | -1,00 R |
 
-Als alle stops tegelijk geraakt worden kost dat $50,08 (0,5% van de rekening).
+Als alle stops tegelijk geraakt worden kost dat $100 (1,0% van de rekening).
 
 ## Gesloten trades (0)
 
@@ -38,14 +35,14 @@ Nog geen.
 
 | Munt | Kant | Slotkoers | Signaal bij slot voorbij | Nog te gaan |
 |---|---|---|---|---|
-| LINKUSDT | short | 6,89 | 6,76 | 1,9% |
-| CRVUSDT | short | 0,1168 | 0,1128 | 3,4% |
-| DASHUSDT | short | 26,70 | 25,51 | 4,5% |
-| FILUSDT | short | 0,3761 | 0,3588 | 4,6% |
-| ADAUSDT | short | 0,1177 | 0,1101 | 6,5% |
-| ATOMUSDT | short | 0,94 | 0,872 | 7,2% |
-| SOLUSDT | short | 55,85 | 51,74 | 7,4% |
-| BNBUSDT | short | 435,36 | 398,55 | 8,5% |
+| LINKUSDT | short | 6,93 | 6,73 | 2,8% |
+| DASHUSDT | short | 26,49 | 25,51 | 3,7% |
+| FILUSDT | short | 0,3755 | 0,3588 | 4,4% |
+| SOLUSDT | short | 54,87 | 51,74 | 5,7% |
+| ATOMUSDT | short | 0,927 | 0,872 | 5,9% |
+| DOGEUSDT | short | 0,04415 | 0,04153 | 5,9% |
+| CRVUSDT | short | 0,1217 | 0,1128 | 7,3% |
+| BNBUSDT | short | 431,06 | 398,55 | 7,5% |
 
 ## Opmerkingen
 
