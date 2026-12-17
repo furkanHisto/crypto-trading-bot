@@ -1,2 +1,3 @@
 setup,symbol,group,dir,entry_time,entry,sl,target,exit_time,exit_price,reason,r_net,open
-B,ZECUSDT,12 andere munten,-1,2026-12-09 13:25:00+00:00,798.64,878.503,662.49,2026-12-16 00:00:00+00:00,617.82,EOD,1.97812,True
+B,ZECUSDT,12 andere munten,-1,2026-12-09 13:25:00+00:00,798.64,878.503,662.49,2026-12-17 00:00:00+00:00,651.92,EOD,1.76444,True
+B,TRXUSDT,12 andere munten,-1,2026-12-16 03:45:00+00:00,0.280694,0.288918,0.25367,2026-12-17 00:00:00+00:00,0.28004,EOD,0.0420873,True
