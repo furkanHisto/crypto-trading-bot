@@ -1,10 +1,10 @@
 # Papieren test band-retest
 
-Stand na de candles tot en met **2026-12-17** (UTC). Bijgewerkt op 2026-12-18 12:53 UTC.
+Stand na de candles tot en met **2026-12-18** (UTC). Bijgewerkt op 2026-12-19 12:53 UTC.
 
 Dit is een test op papier: er worden geen orders geplaatst en er is geen echt geld mee gemoeid.
 
-De regels staan vast sinds 2026-12-09. De test telt trades vanaf 2026-12-06: de eerste candle die in geen enkele backtest is gebruikt. Dat is nu 12 dagen.
+De regels staan vast sinds 2026-12-09. De test telt trades vanaf 2026-12-06: de eerste candle die in geen enkele backtest is gebruikt. Dat is nu 13 dagen.
 
 ## De twee opzetten
 
@@ -19,7 +19,7 @@ BTC en ETH zijn de eigenlijke test. De 12 andere munten lopen mee als controle.
 |---|---|---|---|---|---|---|---|
 | A (5m na grote dagcandle) | BTC + ETH | 0 | – | – | – | – | 0 |
 | A (5m na grote dagcandle) | 12 andere munten | 0 | – | – | – | – | 0 |
-| B (dag-retest) | BTC + ETH | 0 | – | – | – | – | 0 |
+| B (dag-retest) | BTC + ETH | 0 | – | – | – | – | 1 |
 | B (dag-retest) | 12 andere munten | 0 | – | – | – | – | 3 |
 
 Wat de backtest gaf (2020 tot en met 5 dec 2026), om mee te vergelijken:
@@ -37,13 +37,14 @@ Let op: opzet A geeft op BTC + ETH maar ongeveer 7 trades per jaar. Het duurt du
 
 Dicht voor alle munten: er was de laatste 24 uur nergens een echt grote dagcandle.
 
-## Open posities (3)
+## Open posities (4)
 
 | Opzet | Munt | Kant | Instap (UTC) | Prijs | Eerste stop | Doel | Stop nu | Al gesloten | Stand nu |
 |---|---|---|---|---|---|---|---|---|---|
-| B | ZEC | short | 2026-12-09 13:25 | 798,64 | 878,50 | 662,49 | 798,64 | 50% | +1,73R |
-| B | TRX | short | 2026-12-16 03:45 | 0,2807 | 0,2889 | 0,2537 | 0,2889 | 0% | +0,23R |
-| B | DOT | short | 2026-12-17 14:50 | 0,5784 | 0,6363 | 0,4593 | 0,6363 | 0% | +0,13R |
+| B | ZEC | short | 2026-12-09 13:25 | 798,64 | 878,50 | 662,49 | 798,64 | 50% | +1,62R |
+| B | TRX | short | 2026-12-16 03:45 | 0,2807 | 0,2889 | 0,2537 | 0,2889 | 0% | −0,06R |
+| B | DOT | short | 2026-12-17 14:50 | 0,5784 | 0,6363 | 0,4593 | 0,6363 | 0% | −0,10R |
+| B | ETH | short | 2026-12-18 16:25 | 1.500 | 1.621 | 1.243 | 1.621 | 0% | −0,14R |
 
 ## Gesloten trades (0)
 
@@ -53,14 +54,14 @@ Nog geen.
 
 | Opzet | Munt | Kant | Instap (UTC) | Prijs | Eerste stop | Doel | Stand nu |
 |---|---|---|---|---|---|---|---|
-| B | ADA | short | 2026-10-13 03:30 | 0,2373 | 0,2498 | 0,1901 | +6,31R |
-| B | AVAX | short | 2026-10-17 02:00 | 9,97 | 10,71 | 7,17 | +4,66R |
-| B | LTC | short | 2026-10-21 00:05 | 61,70 | 64,23 | 50,13 | +6,45R |
-| B | XRP | short | 2026-10-21 14:50 | 1,39 | 1,41 | 1,25 | +13,96R |
-| B | SOL | short | 2026-10-21 15:30 | 108,79 | 111,50 | 95,72 | +12,21R |
-| B | LINK | short | 2026-10-21 15:50 | 12,69 | 13,11 | 10,61 | +8,96R |
-| B | DOGE | short | 2026-10-29 16:05 | 0,08108 | 0,08334 | 0,0676 | +10,91R |
-| B | BTC | short | 2026-11-04 15:05 | 80.424 | 82.032 | 74.909 | +12,86R |
-| B | BCH | short | 2026-11-27 02:05 | 216,68 | 232,18 | 180,61 | +2,33R |
+| B | ADA | short | 2026-10-13 03:30 | 0,2373 | 0,2498 | 0,1901 | +6,15R |
+| B | AVAX | short | 2026-10-17 02:00 | 9,97 | 10,71 | 7,17 | +4,56R |
+| B | LTC | short | 2026-10-21 00:05 | 61,70 | 64,23 | 50,13 | +6,30R |
+| B | XRP | short | 2026-10-21 14:50 | 1,39 | 1,41 | 1,25 | +13,81R |
+| B | SOL | short | 2026-10-21 15:30 | 108,79 | 111,50 | 95,72 | +11,91R |
+| B | LINK | short | 2026-10-21 15:50 | 12,69 | 13,11 | 10,61 | +8,50R |
+| B | DOGE | short | 2026-10-29 16:05 | 0,08108 | 0,08334 | 0,0676 | +10,41R |
+| B | BTC | short | 2026-11-04 15:05 | 80.424 | 82.032 | 74.909 | +12,59R |
+| B | BCH | short | 2026-11-27 02:05 | 216,68 | 232,18 | 180,61 | +2,37R |
 
 Zolang zo'n positie open staat, opent de bot op die munt en timeframe geen nieuwe.
