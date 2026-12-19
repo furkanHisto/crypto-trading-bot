@@ -1,6 +1,6 @@
 # Papieren test trendstrategie
 
-Stand na de dagcandle van **2026-12-17** (gesloten om 00:00 UTC de dag erna). Bijgewerkt op 2026-12-18 12:40 UTC.
+Stand na de dagcandle van **2026-12-18** (gesloten om 00:00 UTC de dag erna). Bijgewerkt op 2026-12-19 12:40 UTC.
 
 Dit is een test op papier: er worden geen orders geplaatst en er is geen echt geld mee gemoeid.
 
@@ -10,7 +10,7 @@ Dit is een test op papier: er worden geen orders geplaatst en er is geen echt ge
 |---|---|
 | Start op 2026-12-08 | $10.000 |
 | Nu, alleen gesloten trades | $10.000 (+0,0%) |
-| Nu, met open posities op de laatste slotkoers | $10.009 (+0,1%) |
+| Nu, met open posities op de laatste slotkoers | $9.999 (-0,0%) |
 | Risico per trade | 0,5% van de rekening |
 | Munten | 26 |
 
@@ -22,8 +22,8 @@ Geen.
 
 | Munt | Richting | Instap | Instapprijs | Positie | Stop nu | Slotkoers | Resultaat nu | Bij de stop |
 |---|---|---|---|---|---|---|---|---|
-| NEARUSDT | short | 2026-12-13 | 2,47 | $135 | 3,39 | 2,23 | +0,26 R ($13,11) | -1,00 R |
-| ZECUSDT | short | 2026-12-15 | 632,88 | $111 | 917,55 | 657,09 | -0,09 R (-$4,32) | -1,00 R |
+| NEARUSDT | short | 2026-12-13 | 2,47 | $135 | 3,39 | 2,36 | +0,13 R ($6,33) | -1,00 R |
+| ZECUSDT | short | 2026-12-15 | 632,88 | $111 | 917,55 | 675,19 | -0,15 R (-$7,50) | -1,00 R |
 
 Als alle stops tegelijk geraakt worden kost dat $100 (1,0% van de rekening).
 
@@ -35,14 +35,14 @@ Nog geen.
 
 | Munt | Kant | Slotkoers | Signaal bij slot voorbij | Nog te gaan |
 |---|---|---|---|---|
-| ATOMUSDT | short | 0,931 | 0,872 | 6,3% |
-| SOLUSDT | short | 56,08 | 51,74 | 7,7% |
-| DASHUSDT | short | 27,77 | 25,44 | 8,4% |
-| BNBUSDT | short | 435,86 | 398,55 | 8,6% |
-| TRXUSDT | short | 0,2785 | 0,2537 | 8,9% |
-| BTCUSDT | short | 44.820 | 40.797 | 9,0% |
-| DOGEUSDT | short | 0,04566 | 0,04153 | 9,0% |
-| LINKUSDT | short | 7,46 | 6,71 | 10,0% |
+| ATOMUSDT | short | 0,956 | 0,872 | 8,8% |
+| TRXUSDT | short | 0,2809 | 0,2537 | 9,7% |
+| BNBUSDT | short | 443,32 | 398,55 | 10,1% |
+| SOLUSDT | short | 57,70 | 51,74 | 10,3% |
+| DASHUSDT | short | 28,50 | 25,44 | 10,7% |
+| BTCUSDT | short | 45.716 | 40.797 | 10,8% |
+| DOGEUSDT | short | 0,04791 | 0,04153 | 13,3% |
+| CRVUSDT | short | 0,1316 | 0,1128 | 14,3% |
 
 ## Opmerkingen
 
