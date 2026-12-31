@@ -1,1 +1,2 @@
 symbol,dir,signal_day,entry_time,entry,initial_stop,sl_pct,risk_usd,qty,notional_usd,exit_time,exit,reason,r_gross,cost_r,funding_r,r_net,pnl_usd,equity_after,funding_complete
+ZECUSDT,-1,2026-12-14 00:00:00+00:00,2026-12-15 00:00:00+00:00,632.88008,917.55359,0.4498064,50,0.17563981,111.15893,2026-12-29 00:00:00+00:00,845.38354,TRAIL,-0.74492354,0.0046734878,0,-0.74959703,-37.479852,9962.5201,False
