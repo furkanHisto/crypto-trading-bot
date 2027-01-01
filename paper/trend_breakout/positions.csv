@@ -1,2 +1,1 @@
 symbol,dir,signal_day,entry_time,entry,initial_stop,sl_pct,risk_usd,qty,notional_usd,stop,last_close,days,r_open,pnl_open_usd,r_at_stop,funding_complete
-NEARUSDT,-1,2026-12-12 00:00:00+00:00,2026-12-13 00:00:00+00:00,2.4732578,3.3879051,0.36981479,50,54.66588,135.20282,2.661,2.55,18,-0.085526032,-4.2763016,-0.20688429,False
