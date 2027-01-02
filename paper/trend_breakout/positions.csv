@@ -1,1 +1,2 @@
 symbol,dir,signal_day,entry_time,entry,initial_stop,sl_pct,risk_usd,qty,notional_usd,stop,last_close,days,r_open,pnl_open_usd,r_at_stop,funding_complete
+ZECUSDT,1,2026-12-31 00:00:00+00:00,2027-01-01 00:00:00+00:00,1012.3936,748.57631,0.26058769,49.765484,0.18863615,190.97404,748.57631,994.37,1,-0.070621077,-3.5144921,-1.0023025,False
